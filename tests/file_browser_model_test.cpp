@@ -173,9 +173,9 @@ void testExplicitStartConfigFlag()
     TemporaryTree tree;
     const auto explicitPath = tree.root / "explicit";
     fs::create_directories(explicitPath);
-    const char* previousValue  = std::getenv("FILES_START_DIR");
-    const bool hadPrevious     = previousValue != nullptr;
-    const std::string previous = hadPrevious ? previousValue : "";
+    const char* previousValue   = std::getenv("FILES_START_DIR");
+    const bool hadPrevious      = previousValue != nullptr;
+    const std::string previous  = hadPrevious ? previousValue : "";
     const bool previousExplicit = hadPrevious && !previous.empty();
     ::setenv("FILES_START_DIR", explicitPath.c_str(), 1);
     const auto explicitConfig = files::defaultFilesConfig();
