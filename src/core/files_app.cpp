@@ -91,7 +91,7 @@ bool handleFocusedTextInput(uint32_t lv_key, const char* utf8, bool pressed)
 
 FilesApp::FilesApp(FilesConfig config)
     : _config(std::move(config)),
-      _model(_config.start_directory),
+      _model(_config),
       _browser_vm(_router, _model),
       _preview_vm(_router, _model),
       _browser_view(_browser_vm),
@@ -119,9 +119,6 @@ FilesApp::~FilesApp()
     _browser_vm.volumeNotice().removeObserver();
     if (_volume_notice) {
         lv_obj_delete(_volume_notice);
-    }
-    if (_preview_usb_hint) {
-        lv_obj_delete(_preview_usb_hint);
     }
     if (_help_page) {
         _help_page->detach();
@@ -543,18 +540,9 @@ void FilesApp::createVolumeNotice()
     lv_obj_set_style_bg_color(_volume_notice, lv_color_hex(0x30302B), 0);
     lv_obj_set_style_bg_opa(_volume_notice, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(_volume_notice, 5, 0);
-    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -25);
+    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -57);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_SCROLLABLE);
-    _preview_usb_hint = lv_label_create(lv_layer_top());
-    lv_label_set_text(_preview_usb_hint, "U USB");
-    lv_obj_set_style_text_font(_preview_usb_hint, uiFont12(), 0);
-    lv_obj_set_style_text_color(_preview_usb_hint, lv_color_hex(0xF2F2F2), 0);
-    lv_obj_set_style_bg_color(_preview_usb_hint, lv_color_hex(0x313131), 0);
-    lv_obj_set_style_bg_opa(_preview_usb_hint, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_hor(_preview_usb_hint, 5, 0);
-    lv_obj_align(_preview_usb_hint, LV_ALIGN_BOTTOM_RIGHT, -10, -2);
-    lv_obj_add_flag(_preview_usb_hint, LV_OBJ_FLAG_HIDDEN);
     _browser_vm.volumeNotice().observe(this, onVolumeNoticeChanged);
 }
 
@@ -567,15 +555,9 @@ void FilesApp::onVolumeNoticeChanged(void* context, const VolumeNotice& notice)
 
 void FilesApp::updateVolumeNoticeVisibility()
 {
-    const bool showUsb = _browser_vm.hasRemovableVolumes() &&
-                         (_help_active || _router.page() == PageId::Preview) && !hostRenderingSuspended();
-    if (showUsb) {
-        lv_obj_remove_flag(_preview_usb_hint, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(_preview_usb_hint, LV_OBJ_FLAG_HIDDEN);
-    }
     const auto& notice = _browser_vm.volumeNotice().get();
     const bool visible = !notice.text.empty() && !_help_active && !_browser_vm.modalInputActive();
+    _browser_vm.setVolumeNoticeVisible(visible);
     if (visible == !lv_obj_has_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN)) {
         return;
     }
@@ -700,6 +682,9 @@ void FilesApp::setCurrentPage(PageId page)
     View* next_view = viewFor(page);
     if (!next || (next == _current_vm && next_view == _current_view)) {
         return;
+    }
+    if (_help_active) {
+        closeHelpPage();
     }
 
     if (page != PageId::Browser && _esc_exit_armed) {

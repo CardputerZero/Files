@@ -49,18 +49,28 @@ public:
     void onKeyState(uint32_t key, bool pressed) override;
     void tick(uint32_t nowMs) override;
     void pollVolumes(uint32_t nowMs);
+    void setVolumeNoticeVisible(bool visible);
     bool openUsb();
     bool canOpenUsb() const;
     bool ejectUsb();
-    bool hasRemovableVolumes() const { return _model.browser().hasRemovableVolumes(); }
-    auto& volumeNotice() { return _volume_notice; }
+    bool hasRemovableVolumes() const
+    {
+        return _model.browser().hasRemovableVolumes();
+    }
+    auto& volumeNotice()
+    {
+        return _volume_notice;
+    }
     bool modalInputActive() const
     {
-        return _action_menu_open.get() || _pending_delete.get().active ||
-               _pending_rename.get().active || packageDialogOpen();
+        return _action_menu_open.get() || _pending_delete.get().active || _pending_rename.get().active ||
+               packageDialogOpen();
     }
     bool canEject() const;
-    bool inPlaces() const { return _model.browser().inPlaces(); }
+    bool inPlaces() const
+    {
+        return _model.browser().inPlaces();
+    }
 
     smooth_ui_toolkit::SingleObservable<std::string>& currentDirectory()
     {
@@ -117,9 +127,18 @@ public:
         return _magic;
     }
 
-    auto& packageDialog() { return _package_dialog; }
-    bool packageDialogOpen() const { return _package_dialog.get().mode != PackageDialogMode::Closed; }
-    auto& packageScroll() { return _package_scroll; }
+    auto& packageDialog()
+    {
+        return _package_dialog;
+    }
+    bool packageDialogOpen() const
+    {
+        return _package_dialog.get().mode != PackageDialogMode::Closed;
+    }
+    auto& packageScroll()
+    {
+        return _package_scroll;
+    }
     const FileEntry* selectedEntry() const;
     bool canGoBack() const
     {
@@ -167,9 +186,10 @@ private:
     unsigned _eject_display_number = 0;
     smooth_ui_toolkit::SingleObservable<VolumeNotice> _volume_notice{VolumeNotice{}};
     std::deque<VolumeNotice> _queued_notices;
-    uint32_t _last_volume_check = 0;
-    uint32_t _last_tick = 0;
-    uint32_t _notice_started_at = 0;
+    uint32_t _last_volume_check   = 0;
+    uint32_t _last_tick           = 0;
+    uint32_t _notice_started_at   = 0;
+    bool _volume_notice_visible   = false;
     uint32_t _last_package_update = 0;
     smooth_ui_toolkit::SingleObservable<uint32_t> _magic{0};
     int _held_selection_direction  = 0;

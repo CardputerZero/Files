@@ -18,6 +18,6 @@ struct MountRecord {
 std::vector<MountRecord> readMountInfo(std::istream& input);
 std::vector<MountRecord> currentMounts();
 bool containsMountPoint(const std::filesystem::path& path, std::error_code& error,
-                        std::filesystem::path* relativeMount = nullptr);
+                        std::filesystem::path* mountPath = nullptr);
 
 }  // namespace files::internal

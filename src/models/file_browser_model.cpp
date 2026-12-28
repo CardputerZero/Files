@@ -8,8 +8,6 @@
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
-#include <unistd.h>
-#include <pwd.h>
 #include <limits>
 #include <system_error>
 #include <utility>
@@ -143,7 +141,7 @@ void numberDuplicateVolumes(std::vector<internal::RemovableVolume>& volumes,
                             const std::vector<internal::RemovableVolume>& previous)
 {
     for (auto& drive : volumes) {
-        const auto old = std::find_if(previous.begin(), previous.end(), [&](const auto& old) {
+        const auto old      = std::find_if(previous.begin(), previous.end(), [&](const auto& old) {
             return sameVolume(old, drive) && old.name == drive.name;
         });
         drive.displayNumber = old == previous.end() ? 0 : old->displayNumber;
@@ -153,21 +151,22 @@ void numberDuplicateVolumes(std::vector<internal::RemovableVolume>& volumes,
         const auto matches = [&](const auto& other) { return other.name == drive.name; };
         if (std::count_if(volumes.begin(), volumes.end(), matches) <= 1) continue;
         unsigned number = 1;
-        while (std::any_of(volumes.begin(), volumes.end(), [&](const auto& other) {
-            return matches(other) && other.displayNumber == number;
-        })) ++number;
+        while (std::any_of(volumes.begin(), volumes.end(),
+                           [&](const auto& other) { return matches(other) && other.displayNumber == number; }))
+            ++number;
         drive.displayNumber = number;
     }
 }
 
 }  // namespace
 
-FileBrowserModel::FileBrowserModel(std::string start_directory, std::vector<internal::RemovableVolume> volumes)
+FileBrowserModel::FileBrowserModel(std::string start_directory, std::vector<internal::RemovableVolume> volumes,
+                                   bool start_in_places)
     : _current_directory(normalizeDirectoryPath(start_directory.empty() ? defaultStartDirectory() : start_directory)),
       _volumes(std::move(volumes))
 {
-    if (!_volumes.empty()) {
-        numberDuplicateVolumes(_volumes, {});
+    numberDuplicateVolumes(_volumes, {});
+    if (start_in_places && !_volumes.empty()) {
         showPlaces();
     }
 }
@@ -196,7 +195,7 @@ bool FileBrowserModel::canGoBack() const
 
 void FileBrowserModel::refresh(bool preserveSelected)
 {
-    const auto* selected = selectedEntry();
+    const auto* selected            = selectedEntry();
     const std::string preferredPath = preserveSelected && selected ? selected->path : "";
     if (inPlaces()) {
         refreshPlaces(preferredPath);
@@ -216,18 +215,15 @@ void FileBrowserModel::showPlaces(const std::string& preferredPath)
 
 const internal::RemovableVolume* FileBrowserModel::volume(uint64_t mountId) const
 {
-    const auto it = std::find_if(_volumes.begin(), _volumes.end(), [mountId](const auto& item) {
-        return item.mount.id == mountId;
-    });
+    const auto it = std::find_if(_volumes.begin(), _volumes.end(),
+                                 [mountId](const auto& item) { return item.mount.id == mountId; });
     return it == _volumes.end() ? nullptr : &*it;
 }
 
 VolumeChanges FileBrowserModel::updateVolumes(std::vector<internal::RemovableVolume> volumes)
 {
     const auto contains = [](const auto& list, const auto& item) {
-        return std::any_of(list.begin(), list.end(), [&item](const auto& other) {
-            return sameVolume(item, other);
-        });
+        return std::any_of(list.begin(), list.end(), [&item](const auto& other) { return sameVolume(item, other); });
     };
 
     numberDuplicateVolumes(volumes, _volumes);
@@ -248,15 +244,17 @@ VolumeChanges FileBrowserModel::updateVolumes(std::vector<internal::RemovableVol
     // Keep the closest remaining drive selected if a selected volume disappears.
     std::string neighbor;
     const auto* selection = selectedEntry();
-    const auto oldId = _current_mount_id ? _current_mount_id : (selection && selection->mountRoot ? selection->mountId : 0);
+    const auto oldId =
+        _current_mount_id ? _current_mount_id : (selection && selection->mountRoot ? selection->mountId : 0);
     if (oldId && !volume(oldId)) {
-        const auto old = std::find_if(changes.removed.begin(), changes.removed.end(), [oldId](const auto& item) {
-            return item.mount.id == oldId;
-        });
-        const auto next = old == changes.removed.end() ? _volumes.begin() :
-            std::lower_bound(_volumes.begin(), _volumes.end(), *old, [](const auto& a, const auto& b) {
-                return a.name == b.name ? a.mount.target < b.mount.target : a.name < b.name;
-            });
+        const auto old = std::find_if(changes.removed.begin(), changes.removed.end(),
+                                      [oldId](const auto& item) { return item.mount.id == oldId; });
+        const auto next =
+            old == changes.removed.end()
+                ? _volumes.begin()
+                : std::lower_bound(_volumes.begin(), _volumes.end(), *old, [](const auto& a, const auto& b) {
+                      return a.name == b.name ? a.mount.target < b.mount.target : a.name < b.name;
+                  });
         if (!_volumes.empty()) neighbor = (next == _volumes.end() ? _volumes.back() : *next).mount.target.string();
     }
     // Navigation can reach a recently mounted drive before the next poll.
@@ -264,8 +262,10 @@ VolumeChanges FileBrowserModel::updateVolumes(std::vector<internal::RemovableVol
         changes.leftVolume = true;
         showPlaces(neighbor);
     } else if (inPlaces()) {
-        if (neighbor.empty()) refresh();
-        else refreshPlaces(neighbor);
+        if (neighbor.empty())
+            refresh();
+        else
+            refreshPlaces(neighbor);
     }
     return changes;
 }
@@ -278,8 +278,8 @@ FileOperationResult FileBrowserModel::openRemovableVolumes()
     if (_volumes.size() == 1) {
         return openVolume(_volumes.front().mount.id);
     }
-    const auto* selected = selectedEntry();
-    const auto* current = volume(_current_mount_id);
+    const auto* selected  = selectedEntry();
+    const auto* current   = volume(_current_mount_id);
     const auto* preferred = inPlaces() && selected && selected->mountRoot ? volume(selected->mountId) : current;
     showPlaces((preferred ? preferred : &_volumes.front())->mount.target.string());
     return {};
@@ -310,22 +310,23 @@ void FileBrowserModel::refreshPlaces(const std::string& preferredPath)
     std::vector<FileEntry> list;
     const auto addLocation = [&list](const fs::path& path, std::string name) -> FileEntry& {
         FileEntry entry;
-        entry.path = path.string();
-        entry.name = std::move(name);
-        entry.kind = FileKind::Directory;
+        entry.path      = path.string();
+        entry.name      = std::move(name);
+        entry.kind      = FileKind::Directory;
         entry.directory = true;
-        entry.icon = "folder";
+        entry.icon      = "folder";
         list.push_back(std::move(entry));
         return list.back();
     };
     for (const auto& volume : _volumes) {
-        auto& entry = addLocation(volume.mount.target, volumeDisplayName(volume.mount.id));
-        entry.mountId = volume.mount.id;
+        auto& entry     = addLocation(volume.mount.target, volumeDisplayName(volume.mount.id));
+        entry.mountId   = volume.mount.id;
         entry.mountRoot = true;
         entry.freeBytes = freeSpace(volume.mount.target);
     }
-    if (const auto* user = getpwuid(getuid()); user && user->pw_dir) {
-        addLocation(user->pw_dir, "Home");
+    const std::string home = internal::currentUserHome();
+    if (!home.empty()) {
+        addLocation(home, "Home");
     }
     addLocation("/", "File system");
     const auto& previous = _entries.get();
@@ -335,26 +336,12 @@ void FileBrowserModel::refreshPlaces(const std::string& preferredPath)
         })) {
         setEntries(std::move(list), preferredPath);
     } else if (!preferredPath.empty()) {
-        const auto it = std::find_if(previous.begin(), previous.end(), [&preferredPath](const auto& entry) {
-            return entry.path == preferredPath;
-        });
+        const auto it = std::find_if(previous.begin(), previous.end(),
+                                     [&preferredPath](const auto& entry) { return entry.path == preferredPath; });
         if (it != previous.end()) {
             _selected_index.set(static_cast<int>(it - previous.begin()));
         }
     }
-}
-
-FileOperationResult FileBrowserModel::ejectSelected()
-{
-    const auto* entry = selectedEntry();
-    if (!entry || !entry->mountRoot) {
-        return errorResult(FileOperationStatus::InvalidSelection, "Select a removable drive");
-    }
-    const auto* drive = volume(entry->mountId);
-    const auto result = drive ? ejectDrive(entry->mountId, {}, drive->displayNumber) : disconnected();
-    updateVolumes(internal::removableVolumes());
-    refresh(true);
-    return result;
 }
 
 FileOperationResult FileBrowserModel::ejectDrive(uint64_t mountId, const internal::CommandOutput& progress,
@@ -380,32 +367,9 @@ FileOperationResult FileBrowserModel::readDirectoryEntries(const std::string& di
     fs::directory_iterator item(directory, ec);
     while (!ec && item != end) {
         auto entry = makeEntry(*item, false);
-        std::error_code typeError;
-        const auto type = item->status(typeError);
-        entry.special = !typeError && type.type() != fs::file_type::regular &&
-                        type.type() != fs::file_type::directory;
-        constexpr std::string_view stagePrefix = ".files-transfer-v2-";
-        if (entry.directory && entry.name.compare(0, stagePrefix.size(), stagePrefix) == 0 &&
-            !fs::is_symlink(item->symlink_status(typeError))) {
-            const std::string_view suffix = std::string_view(entry.name).substr(stagePrefix.size());
-            size_t fields = 0;
-            size_t digits = 0;
-            for (char character : suffix) {
-                if (character >= '0' && character <= '9') {
-                    ++digits;
-                } else if (character == '-' && digits) {
-                    ++fields;
-                    digits = 0;
-                } else {
-                    fields = 3;
-                    break;
-                }
-            }
-            entry.incompleteCopy = fields == 2 && digits != 0;
-        }
         for (const auto& volume : volumes) {
             if (internal::volumeContains(volume, entry.path)) {
-                entry.mountId = volume.mount.id;
+                entry.mountId   = volume.mount.id;
                 entry.mountRoot = entry.path == volume.mount.target;
             }
         }
@@ -528,7 +492,7 @@ FileOperationResult FileBrowserModel::openSelected(FileEntry* openedFile)
         // symlinked directory is canonicalized for browsing, but returning
         // should still highlight that exact entry in the parent directory.
         const auto path = selected->path;
-        auto result = goToDirectory(path, true, path);
+        auto result     = goToDirectory(path, true, path);
         if (!result) {
             std::error_code error;
             if (fs::exists(path, error) && !fs::is_directory(path, error) && !error) {
@@ -598,7 +562,7 @@ FileOperationResult FileBrowserModel::goToDirectory(const std::string& path, boo
     const std::string targetPath = pathString(ec ? requestedPath : target);
     ec.clear();
     if (!fs::is_directory(targetPath, ec)) {
-        if (ec && ec != std::errc::no_such_file_or_directory) {
+        if (ec) {
             return filesystemError("Open", ec);
         }
         return errorResult(FileOperationStatus::NotFound, "Folder not found");
@@ -654,7 +618,7 @@ FileOperationResult FileBrowserModel::transferEntry(const FileEntry& entry, cons
                                                     bool move)
 {
     const auto destinationMountId = destinationDirectory == _current_directory.get() ? _current_mount_id : 0;
-    const auto transfer = performTransfer(entry, destinationDirectory, destinationMountId, move);
+    const auto transfer           = performTransfer(entry, destinationDirectory, destinationMountId, move);
     if (transfer.operation) {
         refreshSelecting(transfer.destinationPath);
         _status.set(transfer.operation.message);
@@ -664,7 +628,7 @@ FileOperationResult FileBrowserModel::transferEntry(const FileEntry& entry, cons
 
 FileTransferResult FileBrowserModel::performTransfer(const FileEntry& entry, const std::string& destinationDirectory,
                                                      uint64_t destinationMountId, bool move,
-                                                     internal::TransferControl* control, std::string_view duplicateWord)
+                                                     internal::TransferControl* control)
 {
     if (entry.mountRoot || destinationDirectory.empty()) {
         return {errorResult(FileOperationStatus::InvalidSelection, "Open a folder first")};
@@ -697,30 +661,30 @@ FileTransferResult FileBrowserModel::performTransfer(const FileEntry& entry, con
     }
     const auto pinnedSource = sourceDirectory.path() / source.filename();
     const auto transfer = move ? internal::movePathToDirectory(pinnedSource, destination.path(), connected, control)
-                               : internal::copyPathToDirectory(pinnedSource, destination.path(), connected, control,
-                                                               duplicateWord);
+                               : internal::copyPathToDirectory(pinnedSource, destination.path(), connected, control);
     result.destinationState = transfer.destinationState;
     if (!transfer) {
         if (!transfer.destination.empty()) {
             result.destinationPath = pathString(fs::path(destinationDirectory) / transfer.destination.filename());
         }
         std::error_code sourceError;
-        result.sourceStillPresent = sourceDirectory.connected() &&
-            fs::exists(fs::symlink_status(pinnedSource, sourceError));
+        result.sourceStillPresent =
+            sourceDirectory.connected() && fs::exists(fs::symlink_status(pinnedSource, sourceError));
     }
     if (!transfer && !connected()) {
-        result.operation = disconnected();
+        result.operation        = disconnected();
         result.destinationState = transfer.failure == internal::FilesystemTransferFailure::SourceCleanupFailed
-                                      ? internal::TransferDestination::Published : transfer.destinationState;
+                                      ? internal::TransferDestination::Published
+                                      : transfer.destinationState;
     } else if (transfer.failure == internal::FilesystemTransferFailure::SamePath) {
         result.operation = errorResult(FileOperationStatus::InvalidSelection, "Already here");
     } else if (!transfer) {
         result.operation = transferError(move ? "Cut" : "Copy", transfer);
     } else {
-        const auto name = transfer.destination.filename();
-        result.destinationPath = pathString(fs::path(destinationDirectory) / name);
-        const auto* verb = move ? "Moved " : name != source.filename() ? "Created copy " : "Copied ";
-        result.operation = {FileOperationStatus::Ok, std::string(verb) + name.string()};
+        const auto name         = transfer.destination.filename();
+        result.destinationPath  = pathString(fs::path(destinationDirectory) / name);
+        const auto* verb        = move ? "Moved " : "Copied ";
+        result.operation        = {FileOperationStatus::Ok, std::string(verb) + source.filename().string()};
         result.destinationState = internal::TransferDestination::Published;
     }
     return result;
@@ -732,6 +696,7 @@ FileOperationResult FileBrowserModel::renameSelectedTo(const std::string& name)
     if (!selected) {
         return errorResult(FileOperationStatus::InvalidSelection, "No file selected");
     }
+    const std::string oldName = selected->name;
     if (inPlaces() || selected->mountRoot) {
         return errorResult(FileOperationStatus::NotSupported, "Cannot rename a location");
     }
@@ -766,7 +731,7 @@ FileOperationResult FileBrowserModel::renameSelectedTo(const std::string& name)
     }
 
     refreshSelecting(pathString(destination));
-    _status.set("Renamed to " + name);
+    _status.set("Renamed " + oldName);
     return FileOperationResult{};
 }
 
@@ -783,7 +748,7 @@ FileOperationResult FileBrowserModel::deleteSelected()
     if (!internal::volumePresent(selected->mountId)) {
         return disconnected();
     }
-    const fs::path deletedPath = selected->path;
+    const fs::path deletedPath    = selected->path;
     const std::string deletedName = selected->name;
     const internal::TransferDirectory directory(deletedPath.parent_path(), selected->mountId);
     if (!directory.connected()) {
@@ -793,7 +758,7 @@ FileOperationResult FileBrowserModel::deleteSelected()
     fs::path mounted;
     if (internal::containsMountPoint(directory.path() / deletedPath.filename(), ec, &mounted)) {
         return errorResult(FileOperationStatus::NotSupported,
-                           "Folder contains a mounted filesystem\n" + mounted.string());
+                           "Folder contains a mounted filesystem: " + mounted.string());
     }
     if (ec) {
         return filesystemError("Cannot check for mounted filesystems", ec);
@@ -806,12 +771,7 @@ FileOperationResult FileBrowserModel::deleteSelected()
         return filesystemError("Delete", ec);
     }
 
-    const auto& before = _entries.get();
-    const size_t index = static_cast<size_t>(_selected_index.get());
-    std::string neighbor;
-    if (index + 1 < before.size()) neighbor = before[index + 1].path;
-    else if (index > 0) neighbor = before[index - 1].path;
-    refreshSelecting(neighbor);
+    refresh(false);
     _status.set("Deleted " + deletedName);
     return FileOperationResult{};
 }
@@ -824,7 +784,7 @@ FileEntry FileBrowserModel::makeEntry(const fs::directory_entry& item, bool incl
     const std::string extension = directory ? "" : normalizedExtension(fsPath.extension().string());
 
     uint64_t size = 0;
-    if (!directory && item.is_regular_file(ec)) {
+    if (includeMetadata && !directory) {
         ec.clear();
         size = static_cast<uint64_t>(item.file_size(ec));
         if (ec) {

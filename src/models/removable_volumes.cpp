@@ -1,10 +1,14 @@
 #include "models/removable_volumes.hpp"
 
 #include "models/command.hpp"
+#include <spdlog/spdlog.h>
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <fstream>
 #include <pwd.h>
 #include <unistd.h>
+#include <vector>
 #if defined(__linux__)
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -14,6 +18,39 @@
 namespace files::internal {
 namespace fs = std::filesystem;
 namespace {
+
+struct UserIdentity {
+    std::string name;
+    std::string home;
+};
+
+const UserIdentity& currentUserIdentity()
+{
+    static const UserIdentity identity = [] {
+        UserIdentity result;
+        const long configured_size = ::sysconf(_SC_GETPW_R_SIZE_MAX);
+        std::vector<char> buffer(static_cast<size_t>(configured_size > 0 ? configured_size : 16384));
+        for (;;) {
+            passwd entry{};
+            passwd* found   = nullptr;
+            const int error = ::getpwuid_r(::getuid(), &entry, buffer.data(), buffer.size(), &found);
+            if (error == ERANGE && buffer.size() < (1u << 20)) {
+                buffer.resize(buffer.size() * 2);
+                continue;
+            }
+            if (error == 0 && found) {
+                if (found->pw_name) {
+                    result.name = found->pw_name;
+                }
+                if (found->pw_dir) {
+                    result.home = found->pw_dir;
+                }
+            }
+            return result;
+        }
+    }();
+    return identity;
+}
 
 fs::path blockPath(const fs::path& sysfs, const MountRecord& mount)
 {
@@ -28,7 +65,7 @@ fs::path blockPath(const fs::path& sysfs, const MountRecord& mount)
         struct stat status{};
         if (stat(mount.source.c_str(), &status) == 0 && S_ISBLK(status.st_mode)) {
             const auto number = std::to_string(major(status.st_rdev)) + ":" + std::to_string(minor(status.st_rdev));
-            path = fs::canonical(sysfs / "dev/block" / number, ec);
+            path              = fs::canonical(sysfs / "dev/block" / number, ec);
         }
     }
 #endif
@@ -60,17 +97,17 @@ bool removableDisk(const fs::path& path)
     return flag == '1';
 }
 
-CommandResult runUdisks(const char* action, const fs::path& device)
+CommandResult runUdisks(const EjectOperations& operations, const char* action, const fs::path& device)
 {
     std::vector<std::string> arguments{"/usr/bin/udisksctl", action, "--no-user-interaction", "-b", device.string()};
-    auto result = runCommand(arguments);
+    auto result = operations.command(arguments);
     if (result || (result.output.find("NotAuthorized") == std::string::npos &&
                    result.output.find("MountedByOtherUser") == std::string::npos)) {
         return result;
     }
     // APPLaunch may run outside an active polkit session. Respect an existing sudo policy.
     arguments.insert(arguments.begin(), {"/usr/bin/sudo", "-n", "--"});
-    auto elevated = runCommand(arguments);
+    auto elevated = operations.command(arguments);
     if (!elevated) {
         elevated.output = result.output + elevated.output;
     }
@@ -79,16 +116,41 @@ CommandResult runUdisks(const char* action, const fs::path& device)
 
 FileOperationResult ejectError(std::string message, const CommandResult& result)
 {
+    if (result.timedOut) {
+        message += "\nOperation timed out";
+    }
     if (!result.output.empty()) {
         message += "\n" + result.output;
     }
+    spdlog::warn("RemovableVolumes: {}", message);
     return {FileOperationStatus::Failed, std::move(message)};
+}
+
+EjectOperations defaultEjectOperations()
+{
+    return EjectOperations{
+        [] { return currentMounts(); }, [](uint64_t id) { return volumePresent(id); },
+        [](const MountRecord& mount) {
+            const auto block = blockPath("/sys", mount);
+            return block.empty() ? fs::path{} : fs::path("/dev") / diskPath(block).filename();
+        },
+        [](const std::vector<std::string>& arguments) { return runTimedCommand(arguments, std::chrono::seconds(15)); }};
 }
 
 }  // namespace
 
-std::vector<RemovableVolume> removableVolumes(const std::vector<MountRecord>& mounts,
-                                             const fs::path& mediaDirectory, const fs::path& sysfs)
+std::string currentUserName()
+{
+    return currentUserIdentity().name;
+}
+
+std::string currentUserHome()
+{
+    return currentUserIdentity().home;
+}
+
+std::vector<RemovableVolume> removableVolumes(const std::vector<MountRecord>& mounts, const fs::path& mediaDirectory,
+                                              const fs::path& sysfs)
 {
     std::vector<RemovableVolume> volumes;
     for (const auto& mount : mounts) {
@@ -101,15 +163,15 @@ std::vector<RemovableVolume> removableVolumes(const std::vector<MountRecord>& mo
             continue;
         }
         const auto disk = diskPath(block);
-        const bool usb = usbDisk(disk);
+        const bool usb  = usbDisk(disk);
         const bool loop = disk.filename().string().rfind("loop", 0) == 0;
         if (!usb && !loop && !removableDisk(disk)) {
             continue;
         }
-        auto device = mount;
+        auto device   = mount;
         device.source = fs::path("/dev") / block.filename();
-        volumes.push_back({std::move(device), fs::path("/dev") / disk.filename(),
-                           mount.target.filename().string(), usb});
+        volumes.push_back(
+            {std::move(device), fs::path("/dev") / disk.filename(), mount.target.filename().string(), usb});
     }
     std::sort(volumes.begin(), volumes.end(), [](const auto& a, const auto& b) {
         return a.name == b.name ? a.mount.target < b.mount.target : a.name < b.name;
@@ -120,8 +182,9 @@ std::vector<RemovableVolume> removableVolumes(const std::vector<MountRecord>& mo
 std::vector<RemovableVolume> removableVolumes()
 {
 #if defined(__linux__)
-    if (const auto* user = getpwuid(getuid())) {
-        return removableVolumes(currentMounts(), fs::path("/media") / user->pw_name, "/sys");
+    const std::string user = currentUserName();
+    if (!user.empty()) {
+        return removableVolumes(currentMounts(), fs::path("/media") / user, "/sys");
     }
 #endif
     return {};
@@ -139,21 +202,19 @@ bool volumePresent(uint64_t id)
         return true;
     }
     const auto mounts = currentMounts();
-    return std::any_of(mounts.begin(), mounts.end(), [id](const auto& mount) {
-        return mount.id == id && !blockPath("/sys", mount).empty();
-    });
+    return std::any_of(mounts.begin(), mounts.end(),
+                       [id](const auto& mount) { return mount.id == id && !blockPath("/sys", mount).empty(); });
 }
 
-TransferDirectory::TransferDirectory(const fs::path& directory, uint64_t mountId)
-    : _mountId(mountId), _path(directory)
+TransferDirectory::TransferDirectory(const fs::path& directory, uint64_t mountId) : _mountId(mountId), _path(directory)
 {
 #if defined(__linux__)
     if (_mountId) {
         const int fd = open(directory.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
         struct statx status{};
-        if (fd >= 0 && statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &status) == 0 &&
-            (status.stx_mask & STATX_MNT_ID) && status.stx_mnt_id == _mountId) {
-            _fd = fd;
+        if (fd >= 0 && statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &status) == 0 && (status.stx_mask & STATX_MNT_ID) &&
+            status.stx_mnt_id == _mountId) {
+            _fd   = fd;
             _path = fs::path("/proc/self/fd") / std::to_string(fd) / ".";
         } else if (fd >= 0) {
             close(fd);
@@ -174,27 +235,31 @@ bool TransferDirectory::connected() const
     return !_mountId || (_fd >= 0 && volumePresent(_mountId));
 }
 
-FileOperationResult ejectVolume(const RemovableVolume& volume, const CommandOutput& progress)
+FileOperationResult ejectVolumeWith(const RemovableVolume& volume, const CommandOutput& progress,
+                                    const EjectOperations& operations)
 {
-    if (!volumePresent(volume.mount.id)) {
+    if (!operations.present(volume.mount.id)) {
+        spdlog::warn("RemovableVolumes: drive disconnected before eject '{}'", volume.displayName());
         return {FileOperationStatus::NotFound, "Drive disconnected"};
     }
-    const auto mounts = currentMounts();
+    const auto mounts = operations.mounts();
     // udisksctl selects by device. Avoid unmounting a different alias of the same device.
-    if (std::count_if(mounts.begin(), mounts.end(), [&volume](const auto& mount) {
-            return mount.deviceNumber == volume.mount.deviceNumber;
-        }) != 1) {
+    if (std::count_if(mounts.begin(), mounts.end(),
+                      [&volume](const auto& mount) { return mount.deviceNumber == volume.mount.deviceNumber; }) != 1) {
+        spdlog::warn("RemovableVolumes: drive has multiple mount points '{}'", volume.mount.source.string());
         return {FileOperationStatus::Failed, "Drive has multiple mount points"};
     }
     const auto displayName = volume.displayName();
     if (progress) {
         progress("Unmounting " + displayName + "…");
     }
-    const auto unmount = runUdisks("unmount", volume.mount.source);
-    if (!unmount || volumePresent(volume.mount.id)) {
+    const auto unmount = runUdisks(operations, "unmount", volume.mount.source);
+    if (!unmount || operations.present(volume.mount.id)) {
         if (unmount.output.find("DeviceBusy") != std::string::npos ||
             unmount.output.find("target is busy") != std::string::npos) {
-            return {FileOperationStatus::Failed, displayName + " is in use.\nClose files on " + displayName + ", then press E to eject again."};
+            spdlog::warn("RemovableVolumes: drive is in use '{}'", displayName);
+            return {FileOperationStatus::Failed,
+                    displayName + " is in use.\nClose files on " + displayName + ", then press E to eject again."};
         }
         return ejectError("Could not unmount " + displayName, unmount);
     }
@@ -202,20 +267,26 @@ FileOperationResult ejectVolume(const RemovableVolume& volume, const CommandOutp
         return {FileOperationStatus::Ok, "You can unplug " + displayName + " now."};
     }
 
-    for (const auto& mount : currentMounts()) {
-        const auto block = blockPath("/sys", mount);
-        if (!block.empty() && (fs::path("/dev") / diskPath(block).filename()) == volume.disk) {
+    for (const auto& mount : operations.mounts()) {
+        const auto disk = operations.diskForMount(mount);
+        if (!disk.empty() && disk == volume.disk) {
+            spdlog::warn("RemovableVolumes: other volumes on '{}' are still mounted", displayName);
             return {FileOperationStatus::Failed, "Other volumes on " + displayName + " are still mounted."};
         }
     }
     if (progress) {
         progress("Powering off " + displayName + "…");
     }
-    const auto power = runUdisks("power-off", volume.disk);
+    const auto power = runUdisks(operations, "power-off", volume.disk);
     if (!power) {
         return ejectError("Unmounted. Could not power off " + displayName, power);
     }
     return {FileOperationStatus::Ok, "You can unplug " + displayName + " now."};
+}
+
+FileOperationResult ejectVolume(const RemovableVolume& volume, const CommandOutput& progress)
+{
+    return ejectVolumeWith(volume, progress, defaultEjectOperations());
 }
 
 }  // namespace files::internal

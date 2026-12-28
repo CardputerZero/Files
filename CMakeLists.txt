@@ -275,6 +275,14 @@ if(BUILD_TESTING)
         target_link_libraries(files_hardening_probe PRIVATE smooth_ui_toolkit spdlog::spdlog Threads::Threads)
         target_link_options(files_hardening_probe PRIVATE -Wl,--wrap=fsync)
         add_test(NAME storage_command_drain COMMAND files_hardening_probe pipe)
+        add_test(NAME storage_command_timeout COMMAND files_hardening_probe timeout)
+        add_test(NAME storage_fsync_move COMMAND files_hardening_probe xdev)
+        add_library(files_slow_copy SHARED tests/slow_copy.c)
+        target_link_libraries(files_slow_copy PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME storage_cancel_mid COMMAND storage_package_tests cancel-mid)
+        set_tests_properties(storage_cancel_mid PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:files_slow_copy>;FILES_COPY_SLOW_MS=500;ASAN_OPTIONS=verify_asan_link_order=0"
+        )
     endif()
 
     add_executable(jpeg_decoder_tests
@@ -339,6 +347,30 @@ if(BUILD_TESTING)
         ${FILES_SYSTEM_LIBS}
     )
     add_test(NAME font_coverage COMMAND font_coverage_tests)
+
+    add_executable(browser_text_tests
+        tests/browser_text_test.cpp
+        src/views/browser_text.cpp
+        src/assets/font_assets.cpp
+        src/assets/res_c/font_noto_sans_semibold_12.c
+        src/assets/res_c/font_noto_sans_semibold_14.c
+        src/assets/res_c/font_noto_sans_jp_semibold_10.c
+        src/assets/res_c/font_noto_sans_jp_semibold_12.c
+        src/assets/res_c/font_noto_sans_jp_semibold_14.c
+        src/assets/res_c/font_noto_sans_mono_semibold_12.c
+        src/assets/res_c/font_noto_sans_mono_semibold_14.c
+        src/assets/res_c/font_noto_sans_sc_semibold_10.c
+        src/assets/res_c/font_noto_sans_sc_semibold_12.c
+        src/assets/res_c/font_noto_sans_sc_semibold_14.c
+    )
+    target_include_directories(browser_text_tests PRIVATE
+        "${FILES_SRC_DIR}"
+    )
+    target_link_libraries(browser_text_tests PRIVATE
+        lvgl::lvgl
+        ${FILES_SYSTEM_LIBS}
+    )
+    add_test(NAME browser_text COMMAND browser_text_tests)
 
     add_executable(audio_playback_gain_tests
         tests/audio_playback_gain_test.cpp

@@ -12,9 +12,8 @@ std::string unescapeMountField(const std::string& text)
 {
     std::string value;
     for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '\\' && i + 3 < text.size() &&
-            text.find_first_not_of("01234567", i + 1) >= i + 4) {
-            value += static_cast<char>((text[i+1] - '0') * 64 + (text[i+2] - '0') * 8 + text[i+3] - '0');
+        if (text[i] == '\\' && i + 3 < text.size() && text.find_first_not_of("01234567", i + 1) >= i + 4) {
+            value += static_cast<char>((text[i + 1] - '0') * 64 + (text[i + 2] - '0') * 8 + text[i + 3] - '0');
             i += 3;
         } else {
             value += text[i];
@@ -40,11 +39,12 @@ std::vector<MountRecord> readMountInfo(std::istream& input)
             mount.deviceNumber.find_first_not_of("0123456789:") != std::string::npos) {
             continue;
         }
-        while (fields >> token && token != "-") {}
+        while (fields >> token && token != "-") {
+        }
         if (token != "-" || !(fields >> token >> source)) {
             continue;
         }
-        mount.root = unescapeMountField(root);
+        mount.root   = unescapeMountField(root);
         mount.target = unescapeMountField(target);
         mount.source = unescapeMountField(source);
         mounts.push_back(std::move(mount));
@@ -58,14 +58,23 @@ std::vector<MountRecord> currentMounts()
     return readMountInfo(stream);
 }
 
-bool containsMountPoint(const fs::path& path, std::error_code& error, fs::path* relativeMount)
+bool containsMountPoint(const fs::path& path, std::error_code& error, fs::path* mountPath)
 {
     error.clear();
 #if defined(__linux__)
-    if (fs::is_symlink(fs::symlink_status(path, error)) || error) {
+    const fs::file_status status = fs::symlink_status(path, error);
+    if (error == std::errc::no_such_file_or_directory) {
+        error.clear();
+        return false;
+    }
+    if (error || fs::is_symlink(status)) {
         return false;
     }
     const auto resolved = fs::canonical(path, error);
+    if (error == std::errc::no_such_file_or_directory) {
+        error.clear();
+        return false;
+    }
     if (error) {
         return false;
     }
@@ -78,12 +87,12 @@ bool containsMountPoint(const fs::path& path, std::error_code& error, fs::path* 
     return std::any_of(mounts.begin(), mounts.end(), [&](const auto& mount) {
         const auto relative = mount.target.lexically_relative(resolved);
         if (relative.empty() || *relative.begin() == "..") return false;
-        if (relativeMount) *relativeMount = relative;
+        if (mountPath) *mountPath = mount.target;
         return true;
     });
 #else
     (void)path;
-    (void)relativeMount;
+    (void)mountPath;
     return false;
 #endif
 }

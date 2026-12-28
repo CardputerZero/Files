@@ -31,6 +31,7 @@ System packages expected by the build:
 - `python3-venv` so `bootstrap.sh` can create `.venv/`
 - `aarch64-linux-gnu-gcc/g++` for cross-building the CardputerZero package
 - `ffmpeg` on the target device for video preview playback
+- `udisks2` on the target device for ejecting mounted removable drives
 
 On macOS, install the desktop build tools with Homebrew:
 
@@ -122,11 +123,16 @@ start in `$HOME`. Override the initial folder with:
 FILES_START_DIR=/path/to/folder ./dist/M5CardputerZero-Files
 ```
 
+On Linux, Files starts at **Places** instead of `$HOME` when a removable drive
+is mounted and `FILES_START_DIR` is not set. An explicit `FILES_START_DIR`
+always takes precedence over Places.
+
 On hardware, `F`/`X`/`Z`/`C` are accepted as Up/Down/Left/Right.
 
 Key controls:
 
 - Browser page: Up/Down select, PgUp/PgDn page, Enter open, Tab action menu, Esc back
+- Places: U open or choose a drive, E eject the selected drive, Hold Esc exit
 - Action menu: Up/Down select, Enter confirm, Esc/Left/Tab close
 - Text preview: Up/Down scroll, PgUp/PgDn page, Esc or Left back
 - Help: `Fn+H` on CardputerZero (`H` on desktop) opens the text help page; Esc or `Fn+H` closes it
@@ -134,11 +140,15 @@ Key controls:
 - Audio preview: `5` back 10s, `6` play/pause, `7` forward 10s, `8` speed, Esc/Left back
 - Video preview: Space pause/resume, Left/Right seek, Esc back
 
-On Linux, Files starts at **Places** if a removable drive is mounted. Places
-shows drives and their available space above Home and File system. You can
-reach it with **Esc** or **Tab → Places**. Hold **Esc** at Places to exit.
-When a drive appears while Files is open, press **Enter** during the notification
-to open it. To disconnect a drive, select it in Places and press **E**, or choose
+On Linux, Files shows mounted removable drives in **Places**; its available
+space appears next to each drive above Home and File system. Files does not
+mount drives itself, so the system must mount the drive first for example under
+`/media/<user>`. You can reach Places with **Esc** or **Tab → Places**; from
+`/`, Esc returns to Places. Hold **Esc** at Places to exit. When a drive appears
+while Files is open, press **U** during the notification to open it; with
+several drives connected, **U** opens Places with one drive selected. **E**
+ejects the selected drive in Places or the current drive while browsing a
+drive. To disconnect a drive, select it in Places and press **E**, or choose
 **Tab → Eject** from inside the drive, then confirm. Files uses `udisksctl` to
 unmount the drive and power off USB devices when safe.
 
@@ -176,9 +186,14 @@ cmake -S . -B build/sdl -DFILES_USE_SDL=ON -DBUILD_TESTING=ON
 cmake --build build/sdl -j8
 ctest --test-dir build/sdl --output-on-failure
 sudo unshare --mount --propagation private ./tests/check_loop_mount.sh ./build/sdl/storage_package_tests
+sudo unshare --mount --propagation private ./tests/check_loop_mount.sh ./build/sdl/storage_package_tests vfat
+sudo ./tests/check_storage_hardening.sh ./build/sdl/files_hardening_probe
+xvfb-run -a python3 tests/check_copy_ui.py ./dist/M5CardputerZero-Files
 ```
 
-The loop test uses a temporary ext4 image by default. Pass `vfat` to run
-the same copy and disconnection checks on FAT. The storage hardening script
-uses a private mount namespace to cover cross-filesystem moves and errors.
-The SDL Escape test requires Xvfb, libXtst, and Pillow.
+CTest covers the model, transfer, command runner and browser text tests; the
+CI workflow runs it on Ubuntu. The loop test uses a temporary ext4 image by
+default. Pass `vfat` to run the same copy and disconnection checks on FAT. The
+storage hardening script uses a private mount namespace to cover
+cross-filesystem moves and errors. The SDL Escape test requires Xvfb, libXtst,
+and Pillow.

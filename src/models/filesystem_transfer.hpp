@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
-#include <string_view>
 #include <functional>
 #include <string>
 #include <system_error>
@@ -51,15 +50,27 @@ public:
         State expected = State::Copying;
         return _state.compare_exchange_strong(expected, State::Cancelled);
     }
-    bool cancelled() const { return _state.load() == State::Cancelled; }
+    bool cancelled() const
+    {
+        return _state.load() == State::Cancelled;
+    }
     bool beginCommit()
     {
         State expected = State::Copying;
         return _state.compare_exchange_strong(expected, State::Committing);
     }
-    void retry() { _state.store(State::Copying); }
-    void addBytes(uint64_t bytes) { _bytes.fetch_add(bytes, std::memory_order_relaxed); }
-    uint64_t bytes() const { return _bytes.load(std::memory_order_relaxed); }
+    void retry()
+    {
+        _state.store(State::Copying);
+    }
+    void addBytes(uint64_t bytes)
+    {
+        _bytes.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    uint64_t bytes() const
+    {
+        return _bytes.load(std::memory_order_relaxed);
+    }
 
 private:
     enum class State { Copying, Cancelled, Committing };
@@ -72,14 +83,14 @@ private:
 FilesystemTransferResult copyPathToDirectory(const std::filesystem::path& source,
                                              const std::filesystem::path& destinationDirectory,
                                              const std::function<bool()>& connected = {},
-                                             TransferControl* control = nullptr, std::string_view duplicateWord = "copy");
+                                             TransferControl* control               = nullptr);
 
 // Moves into destinationDirectory without replacing an existing entry. Cross-device
 // moves sync the staged copy and its final parent before removing the source.
 FilesystemTransferResult movePathToDirectory(const std::filesystem::path& source,
                                              const std::filesystem::path& destinationDirectory,
                                              const std::function<bool()>& connected = {},
-                                             TransferControl* control = nullptr);
+                                             TransferControl* control               = nullptr);
 
 const char* filesystemTransferFailureName(FilesystemTransferFailure failure);
 

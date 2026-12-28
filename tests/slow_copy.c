@@ -19,7 +19,12 @@ static void slow(int fd)
     if (__atomic_exchange_n(&slowed, 1, __ATOMIC_SEQ_CST)) return;
     FILE *marker = fopen(getenv("FILES_COPY_MARKER"), "w");
     if (marker) fclose(marker);
-    sleep(3);
+    unsigned delay_ms      = 3000;
+    const char *configured = getenv("FILES_COPY_SLOW_MS");
+    if (configured && atol(configured) > 0) {
+        delay_ms = (unsigned)atol(configured);
+    }
+    usleep(delay_ms * 1000u);
 }
 ssize_t sendfile(int out, int in, off_t *offset, size_t count)
 {

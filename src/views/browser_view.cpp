@@ -23,7 +23,7 @@ constexpr int32_t kPathBarHeight      = 21;
 constexpr int32_t kPathTextX          = 10;
 constexpr int32_t kPathTextWidth      = 300;
 constexpr int32_t kListX              = 0;
-constexpr int32_t kListY              = 24;
+constexpr int32_t kListY              = 23;
 constexpr int32_t kListWidth          = 320;
 constexpr int32_t kKeyBarHeight       = 23;
 constexpr int32_t kListHeight         = kScreenHeight - kListY - kKeyBarHeight;
@@ -33,7 +33,7 @@ constexpr int32_t kCursorSize         = 25;
 constexpr int32_t kCursorPaddingX     = 9;
 constexpr int32_t kCursorOffsetY      = 2;
 constexpr int32_t kMenuItemHeight     = 20;
-constexpr int32_t kMenuItemPitch      = 27;
+constexpr int32_t kMenuItemPitch      = 26;
 constexpr int32_t kMenuItemMinWidth   = 72;
 constexpr int32_t kMenuItemMaxWidth   = 280;
 constexpr int32_t kMenuPaddingRight   = 11;
@@ -54,7 +54,7 @@ constexpr int32_t kActionMenuCameraPaddingY = 8;
 constexpr int32_t kScrollBarX               = 312;
 constexpr int32_t kScrollBarY               = 0;
 constexpr int32_t kScrollBarWidth           = 3;
-constexpr int32_t kScrollBarHeight          = 128;
+constexpr int32_t kScrollBarHeight          = kListHeight;
 constexpr int32_t kScrollThumbMinH          = 17;
 constexpr int32_t kDeleteDialogWidth        = 258;
 constexpr int32_t kDeleteDialogHeight       = 116;
@@ -405,7 +405,7 @@ private:
         bool isSelected   = false;
 
         static constexpr size_t kUnboundIndex = static_cast<size_t>(-1);
-        lv_obj_t* usbIcon = nullptr;
+        lv_obj_t* usbIcon                     = nullptr;
     };
 
     std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> _panel;
@@ -1316,12 +1316,15 @@ public:
         lv_obj_add_flag(_panel, LV_OBJ_FLAG_HIDDEN);
     }
 
-    ~PackagePanel() { lv_obj_delete(_panel); }
+    ~PackagePanel()
+    {
+        lv_obj_delete(_panel);
+    }
 
     void setDialog(const PackageDialog& dialog, bool showUsb)
     {
         const bool modeChanged = _mode != dialog.mode;
-        _mode = dialog.mode;
+        _mode                  = dialog.mode;
         if (dialog.mode == PackageDialogMode::Closed) {
             lv_obj_add_flag(_panel, LV_OBJ_FLAG_HIDDEN);
             return;
@@ -1336,7 +1339,7 @@ public:
         lv_obj_set_height(_scroll, 129 - bodyY);
         lv_obj_update_layout(_panel);
         const char* hint = "";
-        bool canScroll = false;
+        bool canScroll   = false;
         switch (dialog.mode) {
             case PackageDialogMode::Transferring:
                 hint = "Esc Cancel";
@@ -1345,13 +1348,13 @@ public:
                 hint = "Enter Eject · Esc Cancel";
                 break;
             case PackageDialogMode::Result:
-                hint = "Esc Back";
+                hint      = "Esc Back";
                 canScroll = true;
                 break;
             default:
                 break;
         }
-        _base_hint = hint;
+        _base_hint  = hint;
         _can_scroll = canScroll && lv_obj_get_scroll_top(_scroll) + lv_obj_get_scroll_bottom(_scroll) > 0;
         setUsbHint(showUsb);
         lv_obj_update_layout(_panel);
@@ -1361,7 +1364,10 @@ public:
         }
     }
 
-    void scroll(int offset) { lv_obj_scroll_by_bounded(_scroll, 0, -offset, LV_ANIM_OFF); }
+    void scroll(int offset)
+    {
+        lv_obj_scroll_by_bounded(_scroll, 0, -offset, LV_ANIM_OFF);
+    }
 
     void setUsbHint(bool visible)
     {
@@ -1369,7 +1375,7 @@ public:
             return;
         }
         const auto commands = _base_hint + (visible ? " · U USB" : "");
-        std::string hint = _can_scroll ? "F↑ X↓ Scroll · " + commands : commands;
+        std::string hint    = _can_scroll ? "F↑ X↓ Scroll · " + commands : commands;
         if (_can_scroll && statusTextWidth(hint) > 282) {
             hint = "F↑ X↓ · " + commands;
         }
@@ -1377,11 +1383,11 @@ public:
     }
 
 private:
-    lv_obj_t* _panel = nullptr;
-    lv_obj_t* _title = nullptr;
-    lv_obj_t* _scroll = nullptr;
-    lv_obj_t* _text = nullptr;
-    lv_obj_t* _hint = nullptr;
+    lv_obj_t* _panel        = nullptr;
+    lv_obj_t* _title        = nullptr;
+    lv_obj_t* _scroll       = nullptr;
+    lv_obj_t* _text         = nullptr;
+    lv_obj_t* _hint         = nullptr;
     PackageDialogMode _mode = PackageDialogMode::Closed;
     std::string _base_hint;
     bool _can_scroll = false;
@@ -1516,7 +1522,7 @@ void BrowserView::onEnter(lv_obj_t* parent)
     _file_list             = std::make_unique<FilesMenu>(_root->raw_ptr());
     _action_menu           = std::make_unique<ActionMenu>(_root->raw_ptr());
     _cursor                = std::make_unique<MenuCursor>(_root->raw_ptr());
-    _key_bar = lv_label_create(_root->raw_ptr());
+    _key_bar               = lv_label_create(_root->raw_ptr());
     lv_obj_set_size(_key_bar, kScreenWidth, kKeyBarHeight);
     lv_obj_align(_key_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_text_font(_key_bar, uiFont12(), 0);
@@ -1616,10 +1622,10 @@ void BrowserView::renderKeyBar()
             _package_panel->setUsbHint(_vm.canOpenUsb());
         }
     }
-    const bool menu = _vm.actionMenuOpen().get();
+    const bool menu    = _vm.actionMenuOpen().get();
     const bool canMove = menu ? _vm.actionCount() > 1 : _vm.entries().get().size() > 1;
-    const auto text = browserKeyHint(_vm.inPlaces(), _vm.canEject(), _usb_hint_visible,
-                                     _vm.selectedEntry() != nullptr, canMove, menu);
+    const auto text = browserKeyHint(_vm.inPlaces(), _vm.canEject(), _usb_hint_visible, _vm.selectedEntry() != nullptr,
+                                     canMove, menu);
     if (_key_bar && std::string_view(lv_label_get_text(_key_bar)) != text) {
         lv_label_set_text(_key_bar, text.c_str());
     }

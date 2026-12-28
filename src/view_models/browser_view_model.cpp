@@ -220,8 +220,8 @@ bool BrowserViewModel::canOpenUsb() const
 {
     const auto mode = _package_dialog.get().mode;
     return hasRemovableVolumes() && !_pending_rename.get().active &&
-           (mode == PackageDialogMode::Closed ||
-            mode == PackageDialogMode::Result || mode == PackageDialogMode::ConfirmEject);
+           (mode == PackageDialogMode::Closed || mode == PackageDialogMode::Result ||
+            mode == PackageDialogMode::ConfirmEject);
 }
 
 bool BrowserViewModel::openUsb()
@@ -240,7 +240,8 @@ bool BrowserViewModel::openUsb()
     clearHeldSelection();
     const auto result = _model.browser().openRemovableVolumes();
     _queued_notices.erase(std::remove_if(_queued_notices.begin(), _queued_notices.end(),
-        [](const auto& notice) { return notice.connectedMountId != 0; }), _queued_notices.end());
+                                         [](const auto& notice) { return notice.connectedMountId != 0; }),
+                          _queued_notices.end());
     if (_volume_notice.get().connectedMountId) {
         advanceVolumeNotice();
     }
@@ -254,7 +255,10 @@ bool BrowserViewModel::openUsb()
 
 bool BrowserViewModel::ejectUsb()
 {
-    if (!canEject() || packageDialogOpen() || _pending_delete.get().active || _pending_rename.get().active) {
+    const auto& dialog     = _package_dialog.get();
+    const bool resultRetry = dialog.mode == PackageDialogMode::Result && dialog.title == "Eject drive";
+    if (!canEject() || _pending_delete.get().active || _pending_rename.get().active ||
+        (dialog.mode != PackageDialogMode::Closed && !resultRetry)) {
         return false;
     }
     if (_router.page() == PageId::Preview) {
@@ -265,14 +269,25 @@ bool BrowserViewModel::ejectUsb()
     return true;
 }
 
+void BrowserViewModel::setVolumeNoticeVisible(bool visible)
+{
+    if (_volume_notice_visible == visible) {
+        return;
+    }
+    _volume_notice_visible = visible;
+    if (visible) {
+        _notice_started_at = _last_tick;
+    }
+}
+
 void BrowserViewModel::pollVolumes(uint32_t nowMs)
 {
     _last_tick = nowMs;
     if (nowMs - _last_volume_check >= kVolumePollMs) {
         _last_volume_check = nowMs;
         const auto changes = _model.browser().updateVolumes(internal::removableVolumes());
-        if (changes.leftVolume || (_model.browser().inPlaces() &&
-                                   (!changes.removed.empty() || !changes.arrived.empty()))) {
+        if (changes.leftVolume ||
+            (_model.browser().inPlaces() && (!changes.removed.empty() || !changes.arrived.empty()))) {
             clearHeldSelection();
             if (_action_menu_open.get()) {
                 closeActionMenu();
@@ -293,16 +308,17 @@ void BrowserViewModel::pollVolumes(uint32_t nowMs)
         for (const auto& drive : changes.removed) {
             const auto id = drive.mount.id;
             _queued_notices.erase(std::remove_if(_queued_notices.begin(), _queued_notices.end(),
-                [id](const auto& notice) { return notice.connectedMountId == id; }), _queued_notices.end());
+                                                 [id](const auto& notice) { return notice.connectedMountId == id; }),
+                                  _queued_notices.end());
         }
         for (const auto& drive : changes.removed) {
-            const auto id = drive.mount.id;
+            const auto id   = drive.mount.id;
             const auto mode = _package_dialog.get().mode;
             if (_volume_notice.get().connectedMountId == id) {
                 advanceVolumeNotice();
             }
             const bool transferDrive = mode == PackageDialogMode::Transferring &&
-                (id == _pending_copy.file.mountId || id == _transfer_destination_mount_id);
+                                       (id == _pending_copy.file.mountId || id == _transfer_destination_mount_id);
             if (!transferDrive && (id != _eject_mount_id || mode != PackageDialogMode::Ejecting)) {
                 showVolumeNotice({drive.displayName() + " removed"});
             }
@@ -310,12 +326,13 @@ void BrowserViewModel::pollVolumes(uint32_t nowMs)
         for (const auto& drive : changes.arrived) {
             showVolumeNotice({"USB disk " + drive.displayName() + " connected — Press U to open", drive.mount.id});
         }
-        if (_package_dialog.get().mode == PackageDialogMode::ConfirmEject && !_model.browser().volume(_eject_mount_id)) {
+        if (_package_dialog.get().mode == PackageDialogMode::ConfirmEject &&
+            !_model.browser().volume(_eject_mount_id)) {
             _eject_mount_id = 0;
             _package_dialog.set({PackageDialogMode::Result, "Eject drive", "Drive disconnected"});
         }
     }
-    if (!_volume_notice.get().text.empty() && nowMs - _notice_started_at >= kVolumeNoticeMs) {
+    if (_volume_notice_visible && !_volume_notice.get().text.empty() && nowMs - _notice_started_at >= kVolumeNoticeMs) {
         advanceVolumeNotice();
     }
 }
@@ -350,7 +367,8 @@ std::vector<BrowserAction> BrowserViewModel::availableActions() const
         actions.push_back(BrowserAction::Eject);
     }
     if (entry) {
-        actions.insert(actions.end(), {BrowserAction::Open, BrowserAction::Info, BrowserAction::Copy, BrowserAction::Cut});
+        actions.insert(actions.end(),
+                       {BrowserAction::Open, BrowserAction::Info, BrowserAction::Copy, BrowserAction::Cut});
     }
     if (_pending_copy.active) {
         actions.push_back(BrowserAction::Paste);
@@ -370,8 +388,7 @@ int BrowserViewModel::actionCount() const
 BrowserAction BrowserViewModel::actionAt(int index) const
 {
     const auto actions = availableActions();
-    return actions.empty() ? BrowserAction::Open
-                           : actions[std::clamp(index, 0, static_cast<int>(actions.size()) - 1)];
+    return actions.empty() ? BrowserAction::Open : actions[std::clamp(index, 0, static_cast<int>(actions.size()) - 1)];
 }
 
 void BrowserViewModel::openSelected()
@@ -431,19 +448,26 @@ void BrowserViewModel::pasteCopiedToCurrentDirectory()
     }
 
     clearHeldSelection();
-    _transfer_control = std::make_shared<internal::TransferControl>();
+    _transfer_control              = std::make_shared<internal::TransferControl>();
     _transfer_destination_mount_id = _model.browser().currentMountId();
-    const auto* source = _model.browser().volume(_pending_copy.file.mountId);
-    const auto* destination = _model.browser().volume(_transfer_destination_mount_id);
-    _transfer_source_name = source ? source->name : std::string{};
-    _transfer_destination_name = destination ? destination->name : std::string{};
-    _package_dialog.set({PackageDialogMode::Transferring, _pending_copy.cut ? "Move" : "Copy",
-                         _pending_copy.file.name + "\n0 bytes copied"});
-    _storage_operation = std::async(std::launch::async,
-        [entry = _pending_copy.file, cut = _pending_copy.cut, directory = currentDirectory().get(),
-         mountId = _model.browser().currentMountId(), control = _transfer_control] {
-            return FileBrowserModel::performTransfer(entry, directory, mountId, cut, control.get());
-        });
+    const auto* source             = _model.browser().volume(_pending_copy.file.mountId);
+    const auto* destination        = _model.browser().volume(_transfer_destination_mount_id);
+    _transfer_source_name          = source ? source->name : std::string{};
+    _transfer_destination_name     = destination ? destination->name : std::string{};
+    const std::string title        = _pending_copy.cut ? "Move" : "Copy";
+    try {
+        _storage_operation =
+            std::async(std::launch::async,
+                       [entry = _pending_copy.file, cut = _pending_copy.cut, directory = currentDirectory().get(),
+                        mountId = _model.browser().currentMountId(), control = _transfer_control] {
+                           return FileBrowserModel::performTransfer(entry, directory, mountId, cut, control.get());
+                       });
+    } catch (const std::exception& error) {
+        _transfer_control.reset();
+        _package_dialog.set({PackageDialogMode::Result, title, std::string("Could not start: ") + error.what()});
+        return;
+    }
+    _package_dialog.set({PackageDialogMode::Transferring, title, "0 bytes copied\n" + _pending_copy.file.name});
 }
 
 void BrowserViewModel::showInfoSelected()
@@ -610,7 +634,7 @@ void BrowserViewModel::activateSelectedAction()
 void BrowserViewModel::requestEject()
 {
     const auto* entry = selectedEntry();
-    auto mountId = _model.browser().currentMountId();
+    auto mountId      = _model.browser().currentMountId();
     if (!mountId && entry && entry->mountRoot) {
         mountId = entry->mountId;
     }
@@ -620,27 +644,37 @@ void BrowserViewModel::requestEject()
         return;
     }
     clearHeldSelection();
-    _eject_mount_id = mountId;
-    _eject_name = drive->displayName();
+    _eject_mount_id       = mountId;
+    _eject_name           = drive->displayName();
     _eject_display_number = drive->displayNumber;
     _package_dialog.set({PackageDialogMode::ConfirmEject, "Eject drive", "Eject " + _eject_name + "?"});
 }
 
 void BrowserViewModel::startEject()
 {
-    _eject_progress = "Checking " + _eject_name + "...";
-    _package_dialog.set({PackageDialogMode::Ejecting, "Eject drive", _eject_progress});
-    _storage_operation = std::async(std::launch::async, [this, mountId = _eject_mount_id, displayNumber = _eject_display_number] {
-        return FileTransferResult{FileBrowserModel::ejectDrive(mountId, [this](const std::string& message) {
-            std::lock_guard<std::mutex> lock(_eject_mutex);
-            _eject_progress = message;
-        }, displayNumber)};
-    });
+    const std::string title = "Eject drive";
+    _eject_progress         = "Checking " + _eject_name + "...";
+    try {
+        _storage_operation =
+            std::async(std::launch::async, [this, mountId = _eject_mount_id, displayNumber = _eject_display_number] {
+                return FileTransferResult{FileBrowserModel::ejectDrive(
+                    mountId,
+                    [this](const std::string& message) {
+                        std::lock_guard<std::mutex> lock(_eject_mutex);
+                        _eject_progress = message;
+                    },
+                    displayNumber)};
+            });
+    } catch (const std::exception& error) {
+        _package_dialog.set({PackageDialogMode::Result, title, std::string("Could not start: ") + error.what()});
+        return;
+    }
+    _package_dialog.set({PackageDialogMode::Ejecting, title, _eject_progress});
 }
 
 void BrowserViewModel::tickStorage(uint32_t nowMs)
 {
-    auto dialog = _package_dialog.get();
+    auto dialog         = _package_dialog.get();
     const bool transfer = dialog.mode == PackageDialogMode::Transferring;
     if (_storage_operation.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
         FileTransferResult outcome;
@@ -649,7 +683,7 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
         } catch (const std::exception& error) {
             outcome.operation = {FileOperationStatus::Failed, error.what()};
         }
-        const auto& result = outcome.operation;
+        const auto& result   = outcome.operation;
         const bool cancelled = transfer && _transfer_control->cancelled();
         _transfer_control.reset();
         if (transfer && (outcome.disconnectedSource || outcome.disconnectedDestination)) {
@@ -670,21 +704,31 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
             using Destination = internal::TransferDestination;
             std::string text;
             switch (outcome.destinationState) {
-                case Destination::NotPublished: text = "No new destination file."; break;
-                case Destination::PartialRemoved: text = "Partial file removed."; break;
-                case Destination::CleanupFailed: text = "Could not remove the partial file."; break;
-                case Destination::Published: text = "Destination file was written."; break;
+                case Destination::NotPublished:
+                    text = "No new destination file.";
+                    break;
+                case Destination::PartialRemoved:
+                    text = "Partial file removed.";
+                    break;
+                case Destination::CleanupFailed:
+                    text = "Could not remove the partial file.";
+                    break;
+                case Destination::Published:
+                    text = "Destination file was written.";
+                    break;
             }
-            const bool move = _pending_copy.cut;
+            const bool move       = _pending_copy.cut;
             const char* operation = move ? "Move" : "Copy";
-            if (outcome.destinationState == Destination::Published || outcome.destinationState == Destination::CleanupFailed) {
+            if (outcome.destinationState == Destination::Published ||
+                outcome.destinationState == Destination::CleanupFailed) {
                 text += "\n\nReconnect the drive and check the destination.";
             } else {
                 text += move ? "\n\nReconnect the drive and move again." : "\n\nReconnect the drive and copy again.";
             }
-            _package_dialog.set({PackageDialogMode::Result,
-                                 std::string(operation) + " interrupted — " + (name.empty() ? "drive" : name) + " removed",
-                                 std::move(text)});
+            _package_dialog.set(
+                {PackageDialogMode::Result,
+                 std::string(operation) + " interrupted — " + (name.empty() ? "drive" : name) + " removed",
+                 std::move(text)});
             return;
         }
         if (transfer) {
@@ -720,7 +764,7 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
         if (_transfer_control->cancelled()) {
             dialog.text = "Cancelling transfer...";
         } else {
-            dialog.text = _pending_copy.file.name + "\n" + std::to_string(_transfer_control->bytes()) + " bytes copied";
+            dialog.text = std::to_string(_transfer_control->bytes()) + " bytes copied\n" + _pending_copy.file.name;
         }
     } else {
         std::lock_guard<std::mutex> lock(_eject_mutex);

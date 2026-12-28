@@ -32,6 +32,7 @@ jobs:
             g++-aarch64-linux-gnu \
             gcc-aarch64-linux-gnu \
             git \
+            libsdl2-dev \
             python3-venv
 
       - name: Bootstrap third-party dependencies
@@ -48,6 +49,12 @@ jobs:
           dpkg-deb -x dist/*.deb "$RUNNER_TEMP/files-package"
           cp -r "$RUNNER_TEMP/files-package/usr/share/doc/m5cardputerzero-files" release-assets/font-licenses
           ls -lh release-assets
+
+      - name: Build and run tests
+        run: |
+          cmake -S . -B build/sdl -DFILES_USE_SDL=ON -DBUILD_TESTING=ON
+          cmake --build build/sdl -j"$(nproc)"
+          ctest --test-dir build/sdl --output-on-failure
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

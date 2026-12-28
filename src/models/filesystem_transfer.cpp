@@ -71,16 +71,24 @@ FilesystemTransferResult failureResult(FilesystemTransferFailure failure, const 
 
 class FileDescriptor {
 public:
-    explicit FileDescriptor(int fd) : fd(fd) {}
-    ~FileDescriptor() { if (fd >= 0) ::close(fd); }
-    FileDescriptor(const FileDescriptor&) = delete;
+    explicit FileDescriptor(int fd) : fd(fd)
+    {
+    }
+    ~FileDescriptor()
+    {
+        if (fd >= 0) ::close(fd);
+    }
+    FileDescriptor(const FileDescriptor&)            = delete;
     FileDescriptor& operator=(const FileDescriptor&) = delete;
 
     int fd;
 };
 
 struct DirectoryCloser {
-    void operator()(DIR* directory) const { ::closedir(directory); }
+    void operator()(DIR* directory) const
+    {
+        ::closedir(directory);
+    }
 };
 
 std::error_code systemError()
@@ -89,7 +97,7 @@ std::error_code systemError()
 }
 
 struct SourceFilesystem {
-    dev_t device = 0;
+    dev_t device   = 0;
     uint64_t mount = 0;
 };
 
@@ -157,9 +165,8 @@ std::error_code syncDescriptor(int fd)
     return {};
 }
 
-std::error_code copyRegularFile(int parent, const char* name, const fs::path& destination,
-                                const struct stat& info, const SourceFilesystem* filesystem,
-                                TransferControl* control, bool& syncFailure)
+std::error_code copyRegularFile(int parent, const char* name, const fs::path& destination, const struct stat& info,
+                                const SourceFilesystem* filesystem, TransferControl* control, bool& syncFailure)
 {
     const FileDescriptor source(::openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (source.fd < 0) {
@@ -215,8 +222,8 @@ std::error_code copyRegularFile(int parent, const char* name, const fs::path& de
     return ::close(fd) == 0 ? std::error_code{} : systemError();
 }
 
-std::error_code copyNode(int parent, const char* name, const fs::path& destination,
-                         const SourceFilesystem* filesystem, TransferControl* control, bool& syncFailure)
+std::error_code copyNode(int parent, const char* name, const fs::path& destination, const SourceFilesystem* filesystem,
+                         TransferControl* control, bool& syncFailure)
 {
     if (control && control->cancelled()) {
         return std::make_error_code(std::errc::operation_canceled);
@@ -265,7 +272,7 @@ std::error_code copyNode(int parent, const char* name, const fs::path& destinati
     }
     const int sourceFd = std::exchange(source.fd, -1);
     for (;;) {
-        errno = 0;
+        errno             = 0;
         const auto* entry = ::readdir(directory.get());
         if (!entry) {
             if (errno) {
@@ -347,7 +354,7 @@ SourceNodeSnapshot snapshotFromStat(const struct stat& info, const fs::path& rel
 bool snapshotNode(const fs::path& path, const fs::path& relativePath, SourceNodeSnapshot& node, std::error_code& error,
                   std::string& detail)
 {
-    struct stat info {};
+    struct stat info{};
     if (::lstat(path.c_str(), &info) != 0) {
         error  = std::error_code(errno, std::generic_category());
         detail = "cannot inspect source node '" + path.string() + "': " + error.message();
@@ -512,7 +519,7 @@ std::error_code removeSourceNode(int parent, const char* name, const SourceFiles
     }
     const int directoryFd = std::exchange(fd.fd, -1);
     for (;;) {
-        errno = 0;
+        errno             = 0;
         const auto* entry = ::readdir(directory.get());
         if (!entry) {
             if (errno) {
@@ -825,7 +832,7 @@ StructureValidationResult validateStructure(const fs::path& source, const fs::pa
                 return {false, error, "folder contains a mounted filesystem", sourceEntries};
             }
         }
-        const fs::path relative = sourceIterator->path().lexically_relative(source);
+        const fs::path relative        = sourceIterator->path().lexically_relative(source);
         StructureValidationResult node = compareNode(sourceIterator->path(), destination / relative);
         if (!node.valid) {
             return node;
@@ -876,8 +883,8 @@ FilesystemTransferResult mountedSource(const fs::path& destination)
 }
 
 FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::path& destination,
-                                              const std::function<bool()>& connected, TransferControl* control,
-                                              const SourceFilesystem* filesystem = nullptr)
+                                             const std::function<bool()>& connected, TransferControl* control,
+                                             const SourceFilesystem* filesystem = nullptr)
 {
     fs::file_status sourceStatus;
     FilesystemTransferResult endpointResult = validateEndpoints(source, destination, sourceStatus);
@@ -893,10 +900,10 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
     }
 
     const fs::path stagedPayload = stageDirectory / source.filename();
-    const auto discardStage = [&](FilesystemTransferResult result) {
+    const auto discardStage      = [&](FilesystemTransferResult result) {
         std::error_code error;
         const bool hadPayload = fs::exists(fs::symlink_status(stagedPayload, error));
-        const bool removed = cleanupStage(stageDirectory);
+        const bool removed    = cleanupStage(stageDirectory);
         if (error && error != std::errc::no_such_file_or_directory && removed) {
             result.destinationState = TransferDestination::CleanupUnverified;
         } else if (!removed) {
@@ -910,7 +917,7 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
                  stagedPayload.string(), destination.string());
 
     bool syncFailure = false;
-    error = copyNode(AT_FDCWD, source.c_str(), stagedPayload, filesystem, control, syncFailure);
+    error            = copyNode(AT_FDCWD, source.c_str(), stagedPayload, filesystem, control, syncFailure);
     if (error) {
         if (error == std::errc::operation_canceled) {
             return discardStage(cancelledTransfer(destination));
@@ -918,8 +925,10 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
         if (error == std::errc::cross_device_link) {
             return discardStage(mountedSource(destination));
         }
-        const auto failure = syncFailure ? FilesystemTransferFailure::SyncFailed : FilesystemTransferFailure::CopyFailed;
-        const char* detail = syncFailure ? "cannot sync the staged copy" : "failed while copying into the staging directory";
+        const auto failure =
+            syncFailure ? FilesystemTransferFailure::SyncFailed : FilesystemTransferFailure::CopyFailed;
+        const char* detail =
+            syncFailure ? "cannot sync the staged copy" : "failed while copying into the staging directory";
         return discardStage(failureResult(failure, destination, error, detail));
     }
 
@@ -940,8 +949,8 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
     if (connected && !connected()) {
         return discardStage(driveDisconnected(destination));
     }
-    const FileDescriptor parent(filesystem ? ::open(destination.parent_path().c_str(),
-                                                   O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1);
+    const FileDescriptor parent(
+        filesystem ? ::open(destination.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1);
     const FileDescriptor stage(filesystem ? ::open(stageDirectory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1);
     if (filesystem && (parent.fd < 0 || stage.fd < 0)) {
         return discardStage(failureResult(FilesystemTransferFailure::SyncFailed, destination, systemError(),
@@ -958,8 +967,8 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
         const FilesystemTransferFailure failure = error == std::errc::file_exists
                                                       ? FilesystemTransferFailure::DestinationExists
                                                       : FilesystemTransferFailure::PublishFailed;
-        return discardStage(failureResult(failure, destination, error,
-                                          "cannot publish the staged copy without replacement"));
+        return discardStage(
+            failureResult(failure, destination, error, "cannot publish the staged copy without replacement"));
     }
 
     const auto stageSyncError = filesystem ? syncDescriptor(stage.fd) : std::error_code{};
@@ -967,8 +976,8 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
     if (filesystem) {
         const auto parentSyncError = syncDescriptor(parent.fd);
         if (const auto syncError = stageSyncError ? stageSyncError : parentSyncError) {
-            auto result = failureResult(FilesystemTransferFailure::SyncFailed, destination, syncError,
-                                        "cannot sync the published destination; source kept");
+            auto result             = failureResult(FilesystemTransferFailure::SyncFailed, destination, syncError,
+                                                    "cannot sync the published destination; source kept");
             result.destinationState = TransferDestination::Published;
             return result;
         }
@@ -978,7 +987,7 @@ FilesystemTransferResult stagedCopyNoReplace(const fs::path& source, const fs::p
 }
 
 FilesystemTransferResult movePathNoReplace(const fs::path& source, const fs::path& destination,
-                                             const std::function<bool()>& connected, TransferControl* control)
+                                           const std::function<bool()>& connected, TransferControl* control)
 {
     fs::file_status sourceStatus;
     FilesystemTransferResult endpointResult = validateEndpoints(source, destination, sourceStatus);
@@ -1059,7 +1068,7 @@ FilesystemTransferResult movePathNoReplace(const fs::path& source, const fs::pat
     }
 
     if (connected && !connected()) {
-        copyResult = driveDisconnected(destination);
+        copyResult                  = driveDisconnected(destination);
         copyResult.destinationState = TransferDestination::Published;
         return copyResult;
     }
@@ -1096,8 +1105,8 @@ FilesystemTransferResult movePathNoReplace(const fs::path& source, const fs::pat
                                         "source cleanup stopped while checking for mounted filesystems");
     }
     if (connected && !connected()) {
-        return restoreQuarantinedSource(source, hold, destination,
-                                        std::make_error_code(std::errc::no_such_device), "drive disconnected");
+        return restoreQuarantinedSource(source, hold, destination, std::make_error_code(std::errc::no_such_device),
+                                        "drive disconnected");
     }
     error = removeSourceNode(AT_FDCWD, hold.c_str(), filesystem, quarantinedSource, {});
     if (error) {
@@ -1119,7 +1128,7 @@ bool sameDirectory(const fs::path& source, const fs::path& destinationDirectory,
     return !error && equivalent;
 }
 
-fs::path copyName(const fs::path& source, int index, std::string_view duplicateWord, std::error_code& error)
+fs::path copyName(const fs::path& source, int index, std::error_code& error)
 {
     error.clear();
     const fs::file_status status = fs::symlink_status(source, error);
@@ -1138,7 +1147,7 @@ fs::path copyName(const fs::path& source, int index, std::string_view duplicateW
     }
 
     const fs::path filename  = source.filename();
-    const std::string suffix = " " + std::string(duplicateWord) + (index == 1 ? "" : " " + std::to_string(index));
+    const std::string suffix = std::string(" copy") + (index == 1 ? "" : " " + std::to_string(index));
     if (directory) {
         return filename.string() + suffix;
     }
@@ -1148,8 +1157,7 @@ fs::path copyName(const fs::path& source, int index, std::string_view duplicateW
 }  // namespace
 
 FilesystemTransferResult copyPathToDirectory(const fs::path& source, const fs::path& destinationDirectory,
-                                            const std::function<bool()>& connected, TransferControl* control,
-                                            std::string_view duplicateWord)
+                                             const std::function<bool()>& connected, TransferControl* control)
 {
     spdlog::info("FilesystemTransfer: copy requested source='{}' directory='{}'", source.string(),
                  destinationDirectory.string());
@@ -1165,7 +1173,7 @@ FilesystemTransferResult copyPathToDirectory(const fs::path& source, const fs::p
     }
 
     for (int index = 1; index <= kMaxCopyNameAttempts; ++index) {
-        const fs::path name = copyName(source, index, duplicateWord, error);
+        const fs::path name = copyName(source, index, error);
         if (error) {
             return failureResult(FilesystemTransferFailure::SourceNotFound, destinationDirectory, error,
                                  "cannot choose a name for the copy");
@@ -1184,8 +1192,15 @@ FilesystemTransferResult copyPathToDirectory(const fs::path& source, const fs::p
 }
 
 FilesystemTransferResult movePathToDirectory(const fs::path& source, const fs::path& destinationDirectory,
-                                            const std::function<bool()>& connected, TransferControl* control)
+                                             const std::function<bool()>& connected, TransferControl* control)
 {
+    std::error_code error;
+    const fs::path sourceParent = source.parent_path().empty() ? fs::path(".") : source.parent_path();
+    if (fs::equivalent(sourceParent, destinationDirectory, error) && !error) {
+        return failureResult(FilesystemTransferFailure::SamePath, destinationDirectory / source.filename(),
+                             std::make_error_code(std::errc::invalid_argument),
+                             "source and destination are the same path");
+    }
     return movePathNoReplace(source, destinationDirectory / source.filename(), connected, control);
 }
 

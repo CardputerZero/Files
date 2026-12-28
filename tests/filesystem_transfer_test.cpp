@@ -568,8 +568,13 @@ void testRealCrossDeviceDirectoryMovePreservesLinks()
 
     const fs::path source = sourceRoot.path() / "tree";
     writeFile(source / "nested" / "payload.txt", "nested-content");
+    writeFile(source / "hardlink-a.txt", "hardlink-content");
 
     std::error_code error;
+    fs::create_hard_link(source / "hardlink-a.txt", source / "hardlink-b.txt", error);
+    if (error) {
+        throw TestSkipped("cannot create hard link: " + error.message());
+    }
     fs::create_symlink("nested/payload.txt", source / "relative-link", error);
     if (error) {
         throw TestSkipped("cannot create relative symbolic link: " + error.message());
@@ -584,6 +589,9 @@ void testRealCrossDeviceDirectoryMovePreservesLinks()
     require(!existsNoFollow(source), "cross-device directory move left the source behind");
     require(readFile(result.destination / "nested" / "payload.txt") == "nested-content",
             "cross-device nested file content differs");
+    require(readFile(result.destination / "hardlink-a.txt") == "hardlink-content" &&
+                readFile(result.destination / "hardlink-b.txt") == "hardlink-content",
+            "hard-linked files were not preserved across the move");
     require(fs::is_symlink(fs::symlink_status(result.destination / "relative-link")),
             "relative link was not preserved as a symbolic link");
     require(fs::read_symlink(result.destination / "relative-link") == fs::path("nested/payload.txt"),
@@ -639,6 +647,35 @@ void testCrossDeviceQuarantineFailurePreservesSource()
 #endif
 }
 
+void testSameDirectoryMoveThroughAlias()
+{
+    TemporaryDirectory root;
+    writeFile(root.path() / "item.txt", "alias-content");
+
+    std::error_code error;
+    fs::create_directory_symlink(root.path(), root.path() / "alias", error);
+    if (error) {
+        throw TestSkipped("cannot create directory symbolic link: " + error.message());
+    }
+
+    const auto result = movePathToDirectory(root.path() / "item.txt", root.path() / "alias");
+    require(result.failure == FilesystemTransferFailure::SamePath,
+            "moving into the same folder through an alias should report SamePath");
+    require(readFile(root.path() / "item.txt") == "alias-content", "same-folder move must keep the source intact");
+}
+
+void testTransferControlCommitLock()
+{
+    files::internal::TransferControl control;
+    require(control.beginCommit(), "beginCommit should succeed while copying");
+    require(!control.cancel(), "cancel must be rejected after commit begins");
+    require(!control.cancelled(), "a rejected cancel must not mark the transfer cancelled");
+
+    control.retry();
+    require(control.cancel(), "retry should allow cancellation again");
+    require(control.cancelled(), "cancel should be sticky after it succeeds");
+}
+
 class TestRunner {
 public:
     void run(const char* name, const std::function<void()>& test)
@@ -692,5 +729,7 @@ int main()
     runner.run("real cross-device move", testRealCrossDeviceMove);
     runner.run("real cross-device directory move preserves links", testRealCrossDeviceDirectoryMovePreservesLinks);
     runner.run("cross-device quarantine failure preserves source", testCrossDeviceQuarantineFailurePreservesSource);
+    runner.run("same-directory move through an alias", testSameDirectoryMoveThroughAlias);
+    runner.run("transfer control commit lock", testTransferControlCommitLock);
     return runner.finish();
 }

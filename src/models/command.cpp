@@ -5,33 +5,21 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
-#include <spawn.h>
 #include <poll.h>
-#include <sys/socket.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 extern char** environ;
 
 namespace files::internal {
-
-void clearSecret(std::string& value)
-{
-    volatile char* bytes = value.empty() ? nullptr : &value[0];
-    for (size_t i = 0; i < value.size(); ++i) {
-        bytes[i] = 0;
-    }
-    value.clear();
-}
-
 namespace {
 
 struct CommandFds {
     int output[2] = {-1, -1};
-    int input[2] = {-1, -1};
     ~CommandFds()
     {
-        for (int fd : {output[0], output[1], input[0], input[1]}) {
+        for (int fd : {output[0], output[1]}) {
             if (fd >= 0) {
                 close(fd);
             }
@@ -40,53 +28,36 @@ struct CommandFds {
 };
 
 CommandResult runCommandImpl(const std::vector<std::string>& arguments, const CommandOutput& onOutput,
-                             const std::string& input, bool captureStdout, int stdinFd,
                              std::chrono::milliseconds timeout)
 {
-    if (arguments.empty() || (!input.empty() && stdinFd >= 0)) {
+    if (arguments.empty()) {
         return {-1, "Invalid command arguments"};
     }
     CommandFds fds;
 #if defined(__linux__)
     const int pipeResult = pipe2(fds.output, O_CLOEXEC);
-    constexpr int socketType = SOCK_STREAM | SOCK_CLOEXEC;
 #else
     const int pipeResult = pipe(fds.output);
-    constexpr int socketType = SOCK_STREAM;
 #endif
-    if (pipeResult < 0 || (!input.empty() && socketpair(AF_UNIX, socketType, 0, fds.input) < 0) ||
-        fcntl(fds.output[0], F_SETFL, O_NONBLOCK) < 0) {
+    if (pipeResult < 0 || fcntl(fds.output[0], F_SETFL, O_NONBLOCK) < 0) {
         return {-1, std::strerror(errno)};
     }
-#if defined(__APPLE__)
-    if (fds.input[0] >= 0) {
-        const int enabled = 1;
-        if (setsockopt(fds.input[0], SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) < 0) {
-            return {-1, std::strerror(errno)};
-        }
-    }
-#endif
 
     posix_spawn_file_actions_t actions;
     int error = posix_spawn_file_actions_init(&actions);
     if (error) {
         return {-1, std::strerror(error)};
     }
-    if (stdinFd >= 0) {
-        error = posix_spawn_file_actions_adddup2(&actions, stdinFd, STDIN_FILENO);
-    } else if (input.empty()) {
+    if (!error) {
         error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    } else {
-        error = posix_spawn_file_actions_adddup2(&actions, fds.input[1], STDIN_FILENO);
     }
     if (!error) {
         error = posix_spawn_file_actions_adddup2(&actions, fds.output[1], STDERR_FILENO);
     }
     if (!error) {
-        error = captureStdout ? posix_spawn_file_actions_adddup2(&actions, fds.output[1], STDOUT_FILENO)
-                              : posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        error = posix_spawn_file_actions_adddup2(&actions, fds.output[1], STDOUT_FILENO);
     }
-    for (int fd : {fds.output[0], fds.output[1], fds.input[0], fds.input[1]}) {
+    for (int fd : {fds.output[0], fds.output[1]}) {
         if (fd >= 0 && !error) {
             error = posix_spawn_file_actions_addclose(&actions, fd);
         }
@@ -106,13 +77,13 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
     }
     env.push_back(nullptr);
 
-    using Clock = std::chrono::steady_clock;
-    const bool timed = timeout.count() > 0;
+    using Clock         = std::chrono::steady_clock;
+    const bool timed    = timeout.count() > 0;
     const auto deadline = Clock::now() + timeout;
     posix_spawnattr_t attributes;
     bool attributesInitialized = false;
     if (!error && timed) {
-        error = posix_spawnattr_init(&attributes);
+        error                 = posix_spawnattr_init(&attributes);
         attributesInitialized = error == 0;
         if (!error) {
             error = posix_spawnattr_setpgroup(&attributes, 0);
@@ -135,50 +106,33 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
 
     close(fds.output[1]);
     fds.output[1] = -1;
-    if (fds.input[0] >= 0) {
-        close(fds.input[1]);
-        fds.input[1] = -1;
-        size_t sent = 0;
-        while (sent < input.size()) {
-#if defined(__APPLE__)
-            constexpr int flags = 0;
-#else
-            constexpr int flags = MSG_NOSIGNAL;
-#endif
-            const ssize_t count = send(fds.input[0], input.data() + sent, input.size() - sent, flags);
-            if (count < 0 && errno == EINTR) {
-                continue;
-            }
-            if (count <= 0) {
-                break;
-            }
-            sent += static_cast<size_t>(count);
-        }
-        close(fds.input[0]);
-        fds.input[0] = -1;
-    }
 
     constexpr size_t outputLimit = 128 * 1024;
-    constexpr auto drainLimit = std::chrono::milliseconds(150);
-    constexpr auto termGrace = std::chrono::seconds(2);
+    constexpr auto drainLimit    = std::chrono::milliseconds(150);
+    constexpr auto termGrace     = std::chrono::seconds(2);
     CommandResult result;
     char buffer[4096];
-    bool eof = false;
+    bool eof      = false;
     int readError = 0;
-    int status = 0;
-    pid_t waited = 0;
+    int status    = 0;
+    pid_t waited  = 0;
     Clock::time_point drainUntil;
     Clock::time_point killAt;
     while (!eof || waited == 0) {
         const auto now = Clock::now();
-        if (waited == 0 && (!result.timedOut || now >= killAt)) {
-            const bool forceExit = result.timedOut;
-            if (forceExit) {
-                // Reap the leader only after signalling the group, even if it exited on SIGTERM.
+        if (waited == 0) {
+            const bool sendTerm  = timed && !result.timedOut && now >= deadline;
+            const bool forceKill = result.timedOut && now >= killAt;
+            if (sendTerm) {
+                kill(-child, SIGTERM);
+                result.timedOut = true;
+                killAt          = now + termGrace;
+            } else if (forceKill) {
                 kill(-child, SIGKILL);
             }
+            const int flags = (forceKill || (eof && !timed)) ? 0 : WNOHANG;
             do {
-                waited = waitpid(child, &status, forceExit || (eof && !timed) ? 0 : WNOHANG);
+                waited = waitpid(child, &status, flags);
             } while (waited < 0 && errno == EINTR);
             if (waited < 0) {
                 result.output += "\n" + std::string(std::strerror(errno));
@@ -186,10 +140,6 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
             }
             if (waited == child) {
                 drainUntil = Clock::now() + drainLimit;
-            } else if (timed && now >= deadline) {
-                kill(-child, SIGTERM);
-                result.timedOut = true;
-                killAt = now + termGrace;
             }
         }
         if (waited == child && (eof || Clock::now() >= drainUntil)) {
@@ -199,7 +149,7 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
         const int ready = poll(&output, eof ? 0 : 1, 25);
         if (ready < 0 && errno != EINTR) {
             readError = errno;
-            eof = true;
+            eof       = true;
         }
         if (ready <= 0) {
             continue;
@@ -210,7 +160,7 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
         }
         if (count <= 0) {
             readError = count < 0 ? errno : 0;
-            eof = true;
+            eof       = true;
             continue;
         }
         std::string chunk(buffer, static_cast<size_t>(count));
@@ -238,10 +188,9 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
 
 }  // namespace
 
-CommandResult runCommand(const std::vector<std::string>& arguments, const CommandOutput& onOutput,
-                         const std::string& input, bool captureStdout, int stdinFd)
+CommandResult runCommand(const std::vector<std::string>& arguments, const CommandOutput& onOutput)
 {
-    return runCommandImpl(arguments, onOutput, input, captureStdout, stdinFd, {});
+    return runCommandImpl(arguments, onOutput, {});
 }
 
 CommandResult runTimedCommand(const std::vector<std::string>& arguments, std::chrono::milliseconds timeout,
@@ -250,7 +199,7 @@ CommandResult runTimedCommand(const std::vector<std::string>& arguments, std::ch
     if (timeout.count() <= 0) {
         return {-1, "Command timeout must be positive"};
     }
-    return runCommandImpl(arguments, onOutput, {}, true, -1, timeout);
+    return runCommandImpl(arguments, onOutput, timeout);
 }
 
 }  // namespace files::internal
