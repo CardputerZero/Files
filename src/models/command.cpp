@@ -121,16 +121,12 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
     while (!eof || waited == 0) {
         const auto now = Clock::now();
         if (waited == 0) {
-            const bool sendTerm  = timed && !result.timedOut && now >= deadline;
-            const bool forceKill = result.timedOut && now >= killAt;
-            if (sendTerm) {
-                kill(-child, SIGTERM);
-                result.timedOut = true;
-                killAt          = now + termGrace;
-            } else if (forceKill) {
+            const bool killNow  = result.timedOut && now >= killAt;
+            const bool sendTerm = timed && !result.timedOut && now >= deadline;
+            if (killNow) {
                 kill(-child, SIGKILL);
             }
-            const int flags = (forceKill || (eof && !timed)) ? 0 : WNOHANG;
+            const int flags = (killNow || (eof && !timed)) ? 0 : WNOHANG;
             do {
                 waited = waitpid(child, &status, flags);
             } while (waited < 0 && errno == EINTR);
@@ -140,6 +136,13 @@ CommandResult runCommandImpl(const std::vector<std::string>& arguments, const Co
             }
             if (waited == child) {
                 drainUntil = Clock::now() + drainLimit;
+                if (result.timedOut) {
+                    kill(-child, SIGKILL);
+                }
+            } else if (sendTerm) {
+                kill(-child, SIGTERM);
+                result.timedOut = true;
+                killAt          = now + termGrace;
             }
         }
         if (waited == child && (eof || Clock::now() >= drainUntil)) {

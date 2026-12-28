@@ -549,6 +549,14 @@ bool sameOrDescendant(const fs::path& candidate, const fs::path& directory)
     return true;
 }
 
+bool sameDirectory(const fs::path& source, const fs::path& destinationDirectory, std::error_code& error)
+{
+    error.clear();
+    const fs::path sourceParent = source.parent_path().empty() ? fs::path(".") : source.parent_path();
+    const bool equivalent       = fs::equivalent(sourceParent, destinationDirectory, error);
+    return !error && equivalent;
+}
+
 FilesystemTransferResult validateEndpoints(const fs::path& source, const fs::path& destination,
                                            fs::file_status& sourceStatus)
 {
@@ -574,6 +582,12 @@ FilesystemTransferResult validateEndpoints(const fs::path& source, const fs::pat
         const std::error_code resultError = error ? error : std::make_error_code(std::errc::not_a_directory);
         return failureResult(FilesystemTransferFailure::InvalidDestination, destination, resultError,
                              "destination parent is not an accessible directory");
+    }
+
+    if (source.filename() == destination.filename() && sameDirectory(source, destinationParent, error)) {
+        return failureResult(FilesystemTransferFailure::SamePath, destination,
+                             std::make_error_code(std::errc::invalid_argument),
+                             "source and destination are the same path");
     }
 
     const fs::path absoluteSource     = fs::absolute(source, error).lexically_normal();
@@ -1120,14 +1134,6 @@ FilesystemTransferResult movePathNoReplace(const fs::path& source, const fs::pat
     return FilesystemTransferResult{FilesystemTransferFailure::None, destination, {}, {}};
 }
 
-bool sameDirectory(const fs::path& source, const fs::path& destinationDirectory, std::error_code& error)
-{
-    error.clear();
-    const fs::path sourceParent = source.parent_path().empty() ? fs::path(".") : source.parent_path();
-    const bool equivalent       = fs::equivalent(sourceParent, destinationDirectory, error);
-    return !error && equivalent;
-}
-
 fs::path copyName(const fs::path& source, int index, std::error_code& error)
 {
     error.clear();
@@ -1194,13 +1200,6 @@ FilesystemTransferResult copyPathToDirectory(const fs::path& source, const fs::p
 FilesystemTransferResult movePathToDirectory(const fs::path& source, const fs::path& destinationDirectory,
                                              const std::function<bool()>& connected, TransferControl* control)
 {
-    std::error_code error;
-    const fs::path sourceParent = source.parent_path().empty() ? fs::path(".") : source.parent_path();
-    if (fs::equivalent(sourceParent, destinationDirectory, error) && !error) {
-        return failureResult(FilesystemTransferFailure::SamePath, destinationDirectory / source.filename(),
-                             std::make_error_code(std::errc::invalid_argument),
-                             "source and destination are the same path");
-    }
     return movePathNoReplace(source, destinationDirectory / source.filename(), connected, control);
 }
 

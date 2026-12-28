@@ -456,6 +456,7 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
 
 void FilesApp::tick(uint32_t nowMs)
 {
+    updateVolumeNoticeVisibility(nowMs);
     _browser_vm.pollVolumes(nowMs);
     if (_esc_exit_armed && (_router.page() != PageId::Browser || _help_active || _browser_vm.canGoBack() ||
                             browserEscapeHandledByView())) {
@@ -482,7 +483,7 @@ void FilesApp::tick(uint32_t nowMs)
     if (_current_view) {
         _current_view->tick(nowMs);
     }
-    updateVolumeNoticeVisibility();
+    updateVolumeNoticeVisibility(nowMs);
 }
 
 bool FilesApp::hostRenderingSuspended() const
@@ -553,11 +554,11 @@ void FilesApp::onVolumeNoticeChanged(void* context, const VolumeNotice& notice)
     self->updateVolumeNoticeVisibility();
 }
 
-void FilesApp::updateVolumeNoticeVisibility()
+void FilesApp::updateVolumeNoticeVisibility(uint32_t nowMs)
 {
     const auto& notice = _browser_vm.volumeNotice().get();
-    const bool visible = !notice.text.empty() && !_help_active && !_browser_vm.modalInputActive();
-    _browser_vm.setVolumeNoticeVisible(visible);
+    const bool visible = !notice.text.empty() && !_help_active && !_browser_vm.modalInputActive() && !_esc_exit_armed;
+    _browser_vm.setVolumeNoticeVisible(visible, nowMs);
     if (visible == !lv_obj_has_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN)) {
         return;
     }

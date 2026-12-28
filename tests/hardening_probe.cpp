@@ -4,9 +4,11 @@
 
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -52,24 +54,72 @@ int main(int argc, char** argv)
         return command && command.output == "complete" && elapsed < std::chrono::seconds(1) ? 0 : 1;
     }
     if (mode == "timeout") {
+        bool ok            = true;
         const auto start   = std::chrono::steady_clock::now();
         const auto command = runTimedCommand({"/bin/sh", "-c", "sleep 5"}, std::chrono::milliseconds(200));
         const auto elapsed = std::chrono::steady_clock::now() - start;
         std::cout << "term exit=" << command.exitCode << " timedOut=" << command.timedOut
                   << " ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << '\n';
-        if (!command.timedOut || command.exitCode != 124 || elapsed >= std::chrono::milliseconds(1500)) {
-            return 1;
-        }
+        ok = ok && command.timedOut && command.exitCode == 124 && elapsed < std::chrono::milliseconds(1500);
         const auto ignoredStart = std::chrono::steady_clock::now();
         const auto ignored =
             runTimedCommand({"/bin/sh", "-c", "trap '' TERM; sleep 5"}, std::chrono::milliseconds(200));
         const auto ignoredElapsed = std::chrono::steady_clock::now() - ignoredStart;
         std::cout << "kill exit=" << ignored.exitCode << " timedOut=" << ignored.timedOut
                   << " ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(ignoredElapsed).count() << '\n';
-        return ignored.timedOut && ignored.exitCode == 124 && ignoredElapsed >= std::chrono::milliseconds(2000) &&
-                       ignoredElapsed < std::chrono::seconds(5)
-                   ? 0
-                   : 1;
+        ok = ok && ignored.timedOut && ignored.exitCode == 124 && ignoredElapsed >= std::chrono::milliseconds(2000) &&
+             ignoredElapsed < std::chrono::seconds(5);
+
+        int earlyExits    = 0;
+        int falseTimeouts = 0;
+        for (int iteration = 0; iteration < 2; ++iteration) {
+            const auto early =
+                runTimedCommand({"/bin/sh", "-c", "exec >/dev/null 2>&1; sleep 0.28"}, std::chrono::milliseconds(300));
+            if (early.timedOut) {
+                ++falseTimeouts;
+            } else if (early.exitCode == 0) {
+                ++earlyExits;
+            }
+        }
+        std::cout << "early exit0=" << earlyExits << " falseTimeouts=" << falseTimeouts << '\n';
+        ok = ok && earlyExits == 2 && falseTimeouts == 0;
+
+        const auto group =
+            runTimedCommand({"/bin/sh", "-c", "(trap '' TERM; exec sleep 5 >/dev/null 2>&1) & echo $!; exec sleep 5"},
+                            std::chrono::milliseconds(250));
+        long grandchild = 0;
+        {
+            std::istringstream output(group.output);
+            output >> grandchild;
+        }
+        bool alive = false;
+        if (grandchild > 0) {
+            for (int check = 0; check < 30; ++check) {
+                std::ifstream stat("/proc/" + std::to_string(grandchild) + "/stat");
+                std::string line;
+                if (!std::getline(stat, line)) {
+                    alive = false;
+                    break;
+                }
+                const auto closeParen = line.rfind(") ");
+                if (closeParen == std::string::npos || closeParen + 2 >= line.size()) {
+                    alive = false;
+                    break;
+                }
+                alive = line[closeParen + 2] != 'Z';
+                if (!alive || check == 29) {
+                    break;
+                }
+                usleep(10000);
+            }
+        }
+        if (alive && grandchild > 0) {
+            ::kill(static_cast<pid_t>(grandchild), SIGKILL);
+        }
+        std::cout << "group exit=" << group.exitCode << " timedOut=" << group.timedOut << " grandchild=" << grandchild
+                  << " alive=" << alive << '\n';
+        ok = ok && group.timedOut && group.exitCode == 124 && grandchild > 0 && !alive;
+        return ok ? 0 : 1;
     }
     if (mode == "xdev") {
         const auto stamp          = std::chrono::steady_clock::now().time_since_epoch().count();

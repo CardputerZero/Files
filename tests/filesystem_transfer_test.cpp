@@ -662,6 +662,10 @@ void testSameDirectoryMoveThroughAlias()
     require(result.failure == FilesystemTransferFailure::SamePath,
             "moving into the same folder through an alias should report SamePath");
     require(readFile(root.path() / "item.txt") == "alias-content", "same-folder move must keep the source intact");
+
+    const auto missing = movePathToDirectory(root.path() / "missing.txt", root.path() / "alias");
+    require(missing.failure == FilesystemTransferFailure::SourceNotFound,
+            "a missing source in the same folder should report SourceNotFound");
 }
 
 void testTransferControlCommitLock()

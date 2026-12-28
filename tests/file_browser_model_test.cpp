@@ -1,6 +1,7 @@
 #include "models/file_browser_model.hpp"
 
 #include "core/files_config.hpp"
+#include "core/volume_notice_queue.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -157,9 +158,12 @@ void testStartInPlacesOption()
     const files::internal::RemovableVolume disk{
         {101, "7:10", "/", diskPath, "/dev/loop10"}, "/dev/loop10", diskPath.filename().string()};
 
-    files::FileBrowserModel automatic(start.string(), {disk}, true);
+    files::FileBrowserModel automatic(files::FilesConfig{start.string(), false}, {disk});
     require(automatic.inPlaces() && !automatic.canGoBack(), "start_in_places should enter Places with volumes");
-    files::FileBrowserModel withoutVolumes(start.string(), {}, true);
+    files::FileBrowserModel explicitStart(files::FilesConfig{start.string(), true}, {disk});
+    require(!explicitStart.inPlaces() && explicitStart.currentDirectory().get() == start.string(),
+            "FILES_START_DIR should win over mounted volumes");
+    files::FileBrowserModel withoutVolumes(files::FilesConfig{start.string(), false}, {});
     require(!withoutVolumes.inPlaces() && withoutVolumes.currentDirectory().get() == start.string(),
             "start_in_places without volumes should keep the start folder");
 }
@@ -172,6 +176,7 @@ void testExplicitStartConfigFlag()
     const char* previousValue  = std::getenv("FILES_START_DIR");
     const bool hadPrevious     = previousValue != nullptr;
     const std::string previous = hadPrevious ? previousValue : "";
+    const bool previousExplicit = hadPrevious && !previous.empty();
     ::setenv("FILES_START_DIR", explicitPath.c_str(), 1);
     const auto explicitConfig = files::defaultFilesConfig();
     require(explicitConfig.explicit_start_directory && explicitConfig.start_directory == explicitPath.string(),
@@ -182,8 +187,24 @@ void testExplicitStartConfigFlag()
         ::unsetenv("FILES_START_DIR");
     }
     const auto defaultConfig = files::defaultFilesConfig();
-    require(defaultConfig.explicit_start_directory == hadPrevious,
+    require(defaultConfig.explicit_start_directory == previousExplicit,
             "default config explicit flag should follow FILES_START_DIR");
+}
+
+void testVolumeNoticeQueue()
+{
+    std::deque<files::VolumeNotice> queue;
+    const files::VolumeNotice current{"USB removed", 0};
+    files::enqueueVolumeNotice(queue, current, {"USB removed", 0});
+    require(queue.empty(), "a duplicate of the current notice should be dropped");
+    files::enqueueVolumeNotice(queue, current, {"USB disk USB connected — Press U to open", 1});
+    files::enqueueVolumeNotice(queue, current, {"USB disk USB connected — Press U to open", 1});
+    require(queue.size() == 1, "duplicate queued notices should be dropped");
+    for (int index = 0; index < 10; ++index) {
+        files::enqueueVolumeNotice(queue, current, {"message " + std::to_string(index), 0});
+    }
+    require(queue.size() == files::kMaxQueuedVolumeNotices, "the queued notice count should stay bounded");
+    require(queue.back().text == "message 9", "the queued notice list should keep the newest notices");
 }
 
 void testPaging()
@@ -435,6 +456,7 @@ int main()
     testPlacesAndVolumeChanges();
     testStartInPlacesOption();
     testExplicitStartConfigFlag();
+    testVolumeNoticeQueue();
     testPaging();
     testPreviewSelectionRestoration();
     testDirectorySelectionRestoration();

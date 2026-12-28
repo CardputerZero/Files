@@ -171,6 +171,11 @@ FileBrowserModel::FileBrowserModel(std::string start_directory, std::vector<inte
     }
 }
 
+FileBrowserModel::FileBrowserModel(const FilesConfig& config, std::vector<internal::RemovableVolume> volumes)
+    : FileBrowserModel(config.start_directory, std::move(volumes), !config.explicit_start_directory)
+{
+}
+
 const FileEntry* FileBrowserModel::selectedEntry() const
 {
     const auto& list = _entries.get();
@@ -262,10 +267,11 @@ VolumeChanges FileBrowserModel::updateVolumes(std::vector<internal::RemovableVol
         changes.leftVolume = true;
         showPlaces(neighbor);
     } else if (inPlaces()) {
-        if (neighbor.empty())
-            refresh();
-        else
+        if (!neighbor.empty()) {
             refreshPlaces(neighbor);
+        } else if (!changes.arrived.empty() || !changes.removed.empty()) {
+            refresh();
+        }
     }
     return changes;
 }

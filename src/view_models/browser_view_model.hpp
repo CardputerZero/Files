@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/volume_notice_queue.hpp"
 #include "models/files_model.hpp"
 #include "view_models/view_model.hpp"
 #include <tools/observable/single_observable.hpp>
@@ -27,11 +28,7 @@ struct PackageDialog {
     PackageDialogMode mode = PackageDialogMode::Closed;
     std::string title;
     std::string text;
-};
-
-struct VolumeNotice {
-    std::string text;
-    uint64_t connectedMountId = 0;
+    uint64_t ejectMountId = 0;
 };
 
 class BrowserViewModel : public ViewModel {
@@ -49,7 +46,7 @@ public:
     void onKeyState(uint32_t key, bool pressed) override;
     void tick(uint32_t nowMs) override;
     void pollVolumes(uint32_t nowMs);
-    void setVolumeNoticeVisible(bool visible);
+    void setVolumeNoticeVisible(bool visible, uint32_t nowMs = 0);
     bool openUsb();
     bool canOpenUsb() const;
     bool ejectUsb();
@@ -198,7 +195,7 @@ private:
 
     std::vector<BrowserAction> availableActions() const;
     void handlePackageKey(uint32_t key);
-    void requestEject();
+    void requestEject(uint64_t requestedMountId = 0);
     void startEject();
     void showVolumeNotice(VolumeNotice notice);
     void advanceVolumeNotice();

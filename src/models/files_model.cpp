@@ -4,8 +4,7 @@
 
 namespace files {
 
-FilesModel::FilesModel(const FilesConfig& config)
-    : _browser(config.start_directory, internal::removableVolumes(), !config.explicit_start_directory)
+FilesModel::FilesModel(const FilesConfig& config) : _browser(config, internal::removableVolumes())
 {
 }
 

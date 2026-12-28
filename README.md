@@ -116,8 +116,8 @@ Run the SDL build:
 ./dist/M5CardputerZero-Files
 ```
 
-By default, SDL builds start in `$HOME`; packaged CardputerZero launches also
-start in `$HOME`. Override the initial folder with:
+Without a mounted removable drive, SDL builds start in `$HOME`; packaged CardputerZero
+launches also start in `$HOME`. Override the initial folder with:
 
 ```bash
 FILES_START_DIR=/path/to/folder ./dist/M5CardputerZero-Files
@@ -171,7 +171,8 @@ Build the cp0/CardputerZero Debian package:
 
 The package script is device-targeted only. It always configures the framebuffer
 build and produces an `arm64` APPLaunch package. The generated package depends
-on `ffmpeg` for video preview playback.
+on `ffmpeg` for video preview playback and recommends `udisks2` for ejecting
+mounted removable drives.
 
 The generated package is written to `dist/`:
 

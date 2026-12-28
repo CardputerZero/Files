@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/files_config.hpp"
 #include "core/files_types.hpp"
 #include "models/file_type_registry.hpp"
 #include "models/filesystem_transfer.hpp"
@@ -30,6 +31,7 @@ class FileBrowserModel {
 public:
     explicit FileBrowserModel(std::string start_directory = {}, std::vector<internal::RemovableVolume> volumes = {},
                               bool start_in_places = false);
+    explicit FileBrowserModel(const FilesConfig& config, std::vector<internal::RemovableVolume> volumes = {});
 
     smooth_ui_toolkit::SingleObservable<std::string>& currentDirectory()
     {

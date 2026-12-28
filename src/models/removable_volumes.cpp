@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <fstream>
+#include <mutex>
 #include <pwd.h>
 #include <unistd.h>
 #include <vector>
@@ -24,32 +26,53 @@ struct UserIdentity {
     std::string home;
 };
 
-const UserIdentity& currentUserIdentity()
+struct UserIdentityState {
+    std::mutex mutex;
+    bool resolved = false;
+    bool warned   = false;
+    UserIdentity identity;
+};
+
+UserIdentityState& userIdentityState()
 {
-    static const UserIdentity identity = [] {
-        UserIdentity result;
-        const long configured_size = ::sysconf(_SC_GETPW_R_SIZE_MAX);
-        std::vector<char> buffer(static_cast<size_t>(configured_size > 0 ? configured_size : 16384));
-        for (;;) {
-            passwd entry{};
-            passwd* found   = nullptr;
-            const int error = ::getpwuid_r(::getuid(), &entry, buffer.data(), buffer.size(), &found);
-            if (error == ERANGE && buffer.size() < (1u << 20)) {
-                buffer.resize(buffer.size() * 2);
-                continue;
-            }
-            if (error == 0 && found) {
-                if (found->pw_name) {
-                    result.name = found->pw_name;
-                }
-                if (found->pw_dir) {
-                    result.home = found->pw_dir;
-                }
-            }
-            return result;
+    static UserIdentityState state;
+    return state;
+}
+
+UserIdentity currentUserIdentity()
+{
+    auto& state = userIdentityState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.resolved) {
+        return state.identity;
+    }
+    const long configured_size = ::sysconf(_SC_GETPW_R_SIZE_MAX);
+    std::vector<char> buffer(static_cast<size_t>(configured_size > 0 ? configured_size : 16384));
+    for (;;) {
+        passwd entry{};
+        passwd* found   = nullptr;
+        const int error = ::getpwuid_r(::getuid(), &entry, buffer.data(), buffer.size(), &found);
+        if (error == ERANGE && buffer.size() < (1u << 20)) {
+            buffer.resize(buffer.size() * 2);
+            continue;
         }
-    }();
-    return identity;
+        if (error == 0 && found) {
+            if (found->pw_name) {
+                state.identity.name = found->pw_name;
+            }
+            if (found->pw_dir) {
+                state.identity.home = found->pw_dir;
+            }
+            state.resolved = true;
+            return state.identity;
+        }
+        if (!state.warned) {
+            spdlog::warn("RemovableVolumes: cannot resolve current user: {}",
+                         error != 0 ? std::strerror(error) : "user entry not found");
+            state.warned = true;
+        }
+        return {};
+    }
 }
 
 fs::path blockPath(const fs::path& sysfs, const MountRecord& mount)

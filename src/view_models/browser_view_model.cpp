@@ -200,9 +200,9 @@ void BrowserViewModel::showVolumeNotice(VolumeNotice notice)
     if (_volume_notice.get().text.empty()) {
         _notice_started_at = _last_tick;
         _volume_notice.set(std::move(notice));
-    } else {
-        _queued_notices.push_back(std::move(notice));
+        return;
     }
+    enqueueVolumeNotice(_queued_notices, _volume_notice.get(), std::move(notice));
 }
 
 void BrowserViewModel::advanceVolumeNotice()
@@ -256,27 +256,33 @@ bool BrowserViewModel::openUsb()
 bool BrowserViewModel::ejectUsb()
 {
     const auto& dialog     = _package_dialog.get();
-    const bool resultRetry = dialog.mode == PackageDialogMode::Result && dialog.title == "Eject drive";
-    if (!canEject() || _pending_delete.get().active || _pending_rename.get().active ||
-        (dialog.mode != PackageDialogMode::Closed && !resultRetry)) {
+    const bool resultRetry = dialog.mode == PackageDialogMode::Result && dialog.ejectMountId != 0;
+    if (_pending_delete.get().active || _pending_rename.get().active) {
+        return false;
+    }
+    if (resultRetry) {
+        if (!_model.browser().volume(dialog.ejectMountId)) {
+            return false;
+        }
+    } else if (dialog.mode != PackageDialogMode::Closed || !canEject()) {
         return false;
     }
     if (_router.page() == PageId::Preview) {
         _router.back();
     }
     closeActionMenu();
-    requestEject();
+    requestEject(resultRetry ? dialog.ejectMountId : 0);
     return true;
 }
 
-void BrowserViewModel::setVolumeNoticeVisible(bool visible)
+void BrowserViewModel::setVolumeNoticeVisible(bool visible, uint32_t nowMs)
 {
     if (_volume_notice_visible == visible) {
         return;
     }
     _volume_notice_visible = visible;
     if (visible) {
-        _notice_started_at = _last_tick;
+        _notice_started_at = nowMs ? nowMs : _last_tick;
     }
 }
 
@@ -463,6 +469,7 @@ void BrowserViewModel::pasteCopiedToCurrentDirectory()
                            return FileBrowserModel::performTransfer(entry, directory, mountId, cut, control.get());
                        });
     } catch (const std::exception& error) {
+        spdlog::error("BrowserViewModel: could not start transfer: {}", error.what());
         _transfer_control.reset();
         _package_dialog.set({PackageDialogMode::Result, title, std::string("Could not start: ") + error.what()});
         return;
@@ -631,12 +638,15 @@ void BrowserViewModel::activateSelectedAction()
     }
 }
 
-void BrowserViewModel::requestEject()
+void BrowserViewModel::requestEject(uint64_t requestedMountId)
 {
-    const auto* entry = selectedEntry();
-    auto mountId      = _model.browser().currentMountId();
-    if (!mountId && entry && entry->mountRoot) {
-        mountId = entry->mountId;
+    uint64_t mountId = requestedMountId;
+    if (!mountId) {
+        const auto* entry = selectedEntry();
+        mountId           = _model.browser().currentMountId();
+        if (!mountId && entry && entry->mountRoot) {
+            mountId = entry->mountId;
+        }
     }
     const auto* drive = _model.browser().volume(mountId);
     if (!drive) {
@@ -652,8 +662,9 @@ void BrowserViewModel::requestEject()
 
 void BrowserViewModel::startEject()
 {
-    const std::string title = "Eject drive";
-    _eject_progress         = "Checking " + _eject_name + "...";
+    const std::string title   = "Eject drive";
+    const std::string initial = "Checking " + _eject_name + "...";
+    _eject_progress           = initial;
     try {
         _storage_operation =
             std::async(std::launch::async, [this, mountId = _eject_mount_id, displayNumber = _eject_display_number] {
@@ -666,10 +677,11 @@ void BrowserViewModel::startEject()
                     displayNumber)};
             });
     } catch (const std::exception& error) {
+        spdlog::error("BrowserViewModel: could not start eject: {}", error.what());
         _package_dialog.set({PackageDialogMode::Result, title, std::string("Could not start: ") + error.what()});
         return;
     }
-    _package_dialog.set({PackageDialogMode::Ejecting, title, _eject_progress});
+    _package_dialog.set({PackageDialogMode::Ejecting, title, initial});
 }
 
 void BrowserViewModel::tickStorage(uint32_t nowMs)
@@ -681,11 +693,13 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
         try {
             outcome = _storage_operation.get();
         } catch (const std::exception& error) {
+            spdlog::error("BrowserViewModel: storage operation failed: {}", error.what());
             outcome.operation = {FileOperationStatus::Failed, error.what()};
         }
         const auto& result   = outcome.operation;
         const bool cancelled = transfer && _transfer_control->cancelled();
         _transfer_control.reset();
+        uint64_t failed_eject_mount = 0;
         if (transfer && (outcome.disconnectedSource || outcome.disconnectedDestination)) {
             // Reconcile while the transfer still owns the removal message.
             _last_volume_check = nowMs - kVolumePollMs;
@@ -713,6 +727,9 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
                 case Destination::CleanupFailed:
                     text = "Could not remove the partial file.";
                     break;
+                case Destination::CleanupUnverified:
+                    text = "Could not verify that the partial file was removed.";
+                    break;
                 case Destination::Published:
                     text = "Destination file was written.";
                     break;
@@ -737,12 +754,13 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
                 status().set(result.message);
             }
         } else {
-            // Reconcile the drive before unlocking input, suppressing a duplicate removal notice.
+            failed_eject_mount = _eject_mount_id;
             _last_volume_check = nowMs - kVolumePollMs;
             pollVolumes(nowMs);
             _model.browser().refresh();
             _eject_mount_id = 0;
             if (result) {
+                failed_eject_mount = 0;
                 showVolumeNotice({result.message});
             }
         }
@@ -752,7 +770,7 @@ void BrowserViewModel::tickStorage(uint32_t nowMs)
         if (result || cancelled) {
             _package_dialog.set({});
         } else {
-            _package_dialog.set({PackageDialogMode::Result, dialog.title, result.message});
+            _package_dialog.set({PackageDialogMode::Result, dialog.title, result.message, failed_eject_mount});
         }
         return;
     }

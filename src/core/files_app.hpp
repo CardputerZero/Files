@@ -91,7 +91,7 @@ private:
     void closeHelpPage();
     void createExitHint();
     void createVolumeNotice();
-    void updateVolumeNoticeVisibility();
+    void updateVolumeNoticeVisibility(uint32_t nowMs = 0);
     static void onVolumeNoticeChanged(void* context, const VolumeNotice& notice);
     void showExitHint();
     void hideExitHint();
