@@ -54,6 +54,11 @@ std::string lower(std::string value)
     return value;
 }
 
+bool desktopBool(const std::string& value)
+{
+    return value == "1" || lower(value) == "true";
+}
+
 std::vector<std::string> splitList(const std::string& value)
 {
     std::vector<std::string> out;
@@ -86,6 +91,91 @@ void addExtension(std::vector<std::string>& extensions, const std::string& exten
     }
 }
 
+bool fileCode(char c)
+{
+    return c == 'f' || c == 'F' || c == 'u' || c == 'U';
+}
+
+bool droppedFieldCode(char c)
+{
+    switch (c) {
+        case 'i':
+        case 'c':
+        case 'k':
+        case 'd':
+        case 'D':
+        case 'n':
+        case 'N':
+        case 'v':
+        case 'm':
+            return true;
+        default:
+            return false;
+    }
+}
+
+ExecArgument makeArgument(const std::string& token)
+{
+    ExecArgument arg;
+    std::string literal;
+    const auto flushLiteral = [&]() {
+        if (!literal.empty()) {
+            arg.parts.push_back(ExecArgument::Part{false, literal});
+            literal.clear();
+        }
+    };
+    for (size_t i = 0; i < token.size();) {
+        const char c = token[i];
+        if (c == '%' && i + 1 < token.size()) {
+            const char next = token[i + 1];
+            if (next == '%') {
+                literal.push_back('%');
+                i += 2;
+                continue;
+            }
+            if (fileCode(next)) {
+                flushLiteral();
+                arg.parts.push_back(ExecArgument::Part{true, {}});
+                i += 2;
+                continue;
+            }
+            if (droppedFieldCode(next)) {
+                i += 2;
+                continue;
+            }
+            literal.push_back('%');
+            ++i;
+            continue;
+        }
+        literal.push_back(c);
+        ++i;
+    }
+    flushLiteral();
+    if (token.empty()) {
+        arg.parts.push_back(ExecArgument::Part{false, {}});
+    }
+    return arg;
+}
+
+bool hasFilePart(const ExecArgument& arg)
+{
+    return std::any_of(arg.parts.begin(), arg.parts.end(), [](const ExecArgument::Part& part) { return part.file; });
+}
+
+bool isSingleTextPart(const ExecArgument& arg, const std::string& text)
+{
+    return arg.parts.size() == 1 && !arg.parts[0].file && arg.parts[0].text == text;
+}
+
+std::string expandArgument(const ExecArgument& arg, const std::string& filePath)
+{
+    std::string out;
+    for (const ExecArgument::Part& part : arg.parts) {
+        out += part.file ? filePath : part.text;
+    }
+    return out;
+}
+
 }  // namespace
 
 std::vector<std::string> extensionsForMimeType(const std::string& mime)
@@ -100,7 +190,7 @@ std::vector<std::string> extensionsForMimeType(const std::string& mime)
     return out;
 }
 
-bool splitDesktopExec(const std::string& exec, std::vector<std::string>& argv)
+bool splitDesktopExec(const std::string& exec, std::vector<ExecArgument>& argv)
 {
     std::vector<std::string> tokens;
     std::string token;
@@ -139,37 +229,45 @@ bool splitDesktopExec(const std::string& exec, std::vector<std::string>& argv)
         tokens.push_back(token);
     }
 
-    std::vector<std::string> out;
+    std::vector<ExecArgument> out;
     bool hasFileCode = false;
-    for (const std::string& arg : tokens) {
-        if (arg == "%f" || arg == "%F" || arg == "%u" || arg == "%U") {
-            if (!hasFileCode) {
-                out.push_back("%f");
-                hasFileCode = true;
-            }
+    for (const std::string& token : tokens) {
+        ExecArgument arg = makeArgument(token);
+        if (arg.parts.empty()) {
             continue;
         }
-        if (arg.size() == 2 && arg[0] == '%' && arg[1] != '%') {
-            continue;  // %i, %c, %k and the deprecated codes
-        }
-        std::string clean;
-        for (size_t i = 0; i < arg.size(); ++i) {
-            if (arg[i] == '%' && i + 1 < arg.size() && arg[i + 1] == '%') {
-                clean.push_back('%');
-                ++i;
-            } else {
-                clean.push_back(arg[i]);
-            }
-        }
-        out.push_back(clean);
+        hasFileCode = hasFileCode || hasFilePart(arg);
+        out.push_back(std::move(arg));
     }
-    if (out.empty() || out.front().empty() || out.front() == "%f") {
+    if (out.empty() || hasFilePart(out.front()) || isSingleTextPart(out.front(), "")) {
         return false;
     }
     if (!hasFileCode) {
-        out.push_back("%f");
+        ExecArgument file;
+        file.parts.push_back(ExecArgument::Part{true, {}});
+        out.push_back(std::move(file));
     }
     argv = std::move(out);
+    return true;
+}
+
+std::vector<std::string> expandDesktopExec(const std::vector<ExecArgument>& argv, const std::string& filePath)
+{
+    std::vector<std::string> out;
+    out.reserve(argv.size());
+    for (const ExecArgument& arg : argv) {
+        out.push_back(expandArgument(arg, filePath));
+    }
+    return out;
+}
+
+bool expandDesktopExec(const std::string& exec, const std::string& filePath, std::vector<std::string>& argv)
+{
+    std::vector<ExecArgument> parsed;
+    if (!splitDesktopExec(exec, parsed)) {
+        return false;
+    }
+    argv = expandDesktopExec(parsed, filePath);
     return true;
 }
 
@@ -205,7 +303,11 @@ bool parseDesktopEntry(std::istream& in, DesktopEntry& entry)
         } else if (key == "Type") {
             entry.application = value == "Application";
         } else if (key == "Hidden") {
-            entry.hidden = lower(value) == "true";
+            entry.hidden = entry.hidden || desktopBool(value);
+        } else if (key == "NoDisplay") {
+            entry.no_display = entry.no_display || desktopBool(value);
+        } else if (key == "Terminal") {
+            entry.terminal = desktopBool(value);
         } else if (key == "MimeType") {
             for (const std::string& mime : splitList(value)) {
                 for (const std::string& extension : extensionsForMimeType(mime)) {

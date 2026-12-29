@@ -1,7 +1,6 @@
 #include "preview/external/external_preview.hpp"
 
-#include "models/file_type_registry.hpp"
-#include "preview/external/desktop_entry.hpp"
+#include "preview/external/external_handler.hpp"
 #include <lvgl.h>
 #include <spdlog/spdlog.h>
 #include <algorithm>
@@ -9,14 +8,12 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
-#include <dirent.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -26,106 +23,6 @@ extern char** environ;
 
 namespace files {
 namespace {
-
-struct ExternalHandler {
-    std::string desktopFile;
-    std::string name;
-    std::string workDir;
-    std::vector<std::string> argvTemplate;  // "%f" marks where the path goes
-    std::vector<std::string> extensions;
-};
-
-std::string applicationsDir()
-{
-    const char* dir = std::getenv("FILES_APPLICATIONS_DIR");
-    if (dir && dir[0] != '\0') {
-        return dir;
-    }
-    return "/usr/share/APPLaunch/applications";
-}
-
-std::string parentDir(const std::string& path)
-{
-    const size_t slash = path.find_last_of('/');
-    if (slash == std::string::npos) {
-        return ".";
-    }
-    return slash == 0 ? "/" : path.substr(0, slash);
-}
-
-bool parseDesktopFile(const std::string& path, const std::string& appRoot, ExternalHandler& handler)
-{
-    std::ifstream in(path);
-    DesktopEntry entry;
-    if (!parseDesktopEntry(in, entry)) {
-        return false;
-    }
-    if (entry.hidden || !entry.application || entry.exec.empty() || entry.extensions.empty()) {
-        return false;
-    }
-    std::vector<std::string> argv;
-    if (!splitDesktopExec(entry.exec, argv)) {
-        spdlog::warn("ExternalPreview: unusable Exec in {}", path);
-        return false;
-    }
-    if (argv.front().front() != '/') {
-        argv.front() = appRoot + "/" + argv.front();  // APPLaunch Exec is relative to its root
-    }
-#if defined(__unix__) || defined(__APPLE__)
-    if (::access(argv.front().c_str(), X_OK) != 0) {
-        spdlog::warn("ExternalPreview: {} is not executable ({})", argv.front(), path);
-        return false;
-    }
-#endif
-    handler.desktopFile  = path;
-    handler.name         = entry.name.empty() ? argv.front() : entry.name;
-    handler.workDir      = appRoot;
-    handler.argvTemplate = std::move(argv);
-    handler.extensions   = std::move(entry.extensions);
-    return true;
-}
-
-// Reads the applications folder each time a file is opened, so apps
-// installed or removed while Files runs are picked up. It holds a few dozen
-// small files; this is cheap next to starting a preview.
-bool findHandler(const std::string& extension, ExternalHandler& out)
-{
-#if defined(__unix__) || defined(__APPLE__)
-    if (extension.empty()) {
-        return false;
-    }
-    const std::string ext  = normalizedExtension(extension);
-    const std::string dir  = applicationsDir();
-    const std::string root = parentDir(dir);
-    DIR* d                 = ::opendir(dir.c_str());
-    if (!d) {
-        return false;
-    }
-    std::vector<std::string> names;
-    while (dirent* entry = ::readdir(d)) {
-        const std::string name = entry->d_name;
-        if (name.size() > 8 && name.compare(name.size() - 8, 8, ".desktop") == 0) {
-            names.push_back(name);
-        }
-    }
-    ::closedir(d);
-    std::sort(names.begin(), names.end());  // stable choice when two apps claim a type
-    for (const std::string& name : names) {
-        ExternalHandler handler;
-        if (!parseDesktopFile(dir + "/" + name, root, handler)) {
-            continue;
-        }
-        if (std::find(handler.extensions.begin(), handler.extensions.end(), ext) != handler.extensions.end()) {
-            out = std::move(handler);
-            return true;
-        }
-    }
-#else
-    (void)extension;
-    (void)out;
-#endif
-    return false;
-}
 
 class ExternalPreviewPage : public PreviewPage {
 public:
@@ -200,11 +97,9 @@ private:
     void launch()
     {
 #if defined(__unix__) || defined(__APPLE__)
-        std::vector<std::string> args;
-        for (const std::string& arg : _handler.argvTemplate) {
-            args.push_back(arg == "%f" ? _file.path : arg);
-        }
+        std::vector<std::string> args = buildExternalArgv(_handler, _file.path);
         std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
         for (std::string& arg : args) {
             argv.push_back(arg.data());
         }
@@ -212,14 +107,13 @@ private:
 
         // Build the environment before fork: the child may only call
         // async-signal-safe functions, and Files runs other threads.
-        std::vector<std::string> env;
+        std::vector<std::string> current_environment;
         for (char** var = environ; var && *var; ++var) {
-            if (std::strncmp(*var, "FILES_OPENED_FROM=", 18) != 0) {
-                env.emplace_back(*var);
-            }
+            current_environment.emplace_back(*var);
         }
-        env.emplace_back("FILES_OPENED_FROM=1");
+        std::vector<std::string> env = buildExternalEnvironment(current_environment);
         std::vector<char*> envp;
+        envp.reserve(env.size() + 1);
         for (std::string& var : env) {
             envp.push_back(var.data());
         }
@@ -256,7 +150,7 @@ private:
         const pid_t result = ::waitpid(_pid, &status, WNOHANG);
         if (result == _pid || (result < 0 && errno != EINTR)) {
             if (result == _pid && WIFEXITED(status) && WEXITSTATUS(status) == 127) {
-                spdlog::error("ExternalPreview: could not start {}", _handler.argvTemplate.front());
+                spdlog::error("ExternalPreview: could not start {}", _handler.executable);
             } else {
                 spdlog::info("ExternalPreview: {} closed", _handler.name);
             }
@@ -318,7 +212,7 @@ public:
             return false;
         }
         ExternalHandler handler;
-        return findHandler(file.extension, handler);
+        return findExternalHandler(file.extension, handler);
     }
 
     std::unique_ptr<PreviewPage> open(const FileEntry& file) const override
@@ -327,7 +221,7 @@ public:
             return nullptr;
         }
         ExternalHandler handler;
-        if (!findHandler(file.extension, handler)) {
+        if (!findExternalHandler(file.extension, handler)) {
             return nullptr;
         }
         return std::make_unique<ExternalPreviewPage>(file, std::move(handler));

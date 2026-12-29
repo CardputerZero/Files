@@ -436,6 +436,13 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
 
 void FilesApp::tick(uint32_t nowMs)
 {
+#if LV_USE_SDL
+    const bool captured = _current_vm && _current_vm->capturesInput();
+    if (captured || _input_was_captured) {
+        discardSdlInput();
+    }
+    _input_was_captured = captured;
+#endif
     if (_esc_exit_armed && (_router.page() != PageId::Browser || _help_active || _browser_vm.canGoBack() ||
                             browserEscapeHandledByView())) {
         _esc_exit_armed = false;
@@ -621,10 +628,12 @@ void FilesApp::setCurrentPage(PageId page)
         return;
     }
 
-    if (page != PageId::Browser && _esc_exit_armed) {
-        _esc_exit_armed = false;
-        hideExitHint();
-    }
+    _enter_pressed     = false;
+    _esc_pressed       = false;
+    _esc_long_consumed = false;
+    _esc_exit_armed    = false;
+    _esc_pressed_at    = 0;
+    hideExitHint();
 
     if (_current_view) {
         _current_view->onExit();
@@ -669,10 +678,21 @@ void FilesApp::onKeyboardEvent(lv_event_t* event)
 }
 
 #if LV_USE_SDL
+void FilesApp::discardSdlInput()
+{
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_KEYDOWN, SDL_TEXTINPUT);
+    std::lock_guard<std::mutex> lock(_sdl_page_keys_mutex);
+    _sdl_page_keys.clear();
+}
+
 int FilesApp::onSdlEvent(void* userdata, SDL_Event* event)
 {
     auto* self = static_cast<FilesApp*>(userdata);
     if (!self || !event || event->type != SDL_KEYDOWN) {
+        return 0;
+    }
+    if (self->_current_vm && self->_current_vm->capturesInput()) {
         return 0;
     }
 

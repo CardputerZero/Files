@@ -77,6 +77,8 @@ private:
     std::deque<SdlPageKey> _sdl_page_keys;
     std::mutex _sdl_page_keys_mutex;
     bool _sdl_event_watch_installed = false;
+    bool _input_was_captured        = false;
+    void discardSdlInput();
 #endif
 
     std::array<ViewModel*, 2> _view_models;

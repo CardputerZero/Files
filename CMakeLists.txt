@@ -161,7 +161,6 @@ if(FILES_USE_SDL)
 endif()
 
 file(GLOB FILES_CPP CONFIGURE_DEPENDS
-    "${FILES_SRC_DIR}/main.cpp"
     "${FILES_SRC_DIR}/core/*.cpp"
     "${FILES_SRC_DIR}/assets/*.cpp"
     "${FILES_SRC_DIR}/hal/*.cpp"
@@ -178,13 +177,13 @@ file(GLOB_RECURSE FILES_ASSET_C CONFIGURE_DEPENDS
     "${FILES_SRC_DIR}/assets/res_c/*.c"
 )
 
-add_executable(${FILES_BIN_NAME}
+add_library(files_core OBJECT
     ${FILES_CPP}
     ${FILES_PREVIEW_CPP}
     ${FILES_ASSET_C}
 )
 
-target_include_directories(${FILES_BIN_NAME} PRIVATE
+target_include_directories(files_core PUBLIC
     "${FILES_SRC_DIR}"
     "${FILES_SRC_DIR}/assets"
     "${FILES_MINIAUDIO_DIR}"
@@ -192,15 +191,15 @@ target_include_directories(${FILES_BIN_NAME} PRIVATE
 )
 
 if(FILES_USE_SDL AND SDL2_INCLUDE_DIRS)
-    target_include_directories(${FILES_BIN_NAME} SYSTEM PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_include_directories(files_core SYSTEM PUBLIC ${SDL2_INCLUDE_DIRS})
 endif()
 
-target_compile_definitions(${FILES_BIN_NAME} PRIVATE
+target_compile_definitions(files_core PUBLIC
     FILES_USE_SDL=$<IF:$<BOOL:${FILES_USE_SDL}>,1,0>
     FILES_USE_PULSEAUDIO=$<IF:$<BOOL:${FILES_USE_PULSEAUDIO}>,1,0>
 )
 
-target_link_libraries(${FILES_BIN_NAME} PRIVATE
+target_link_libraries(files_core PUBLIC
     lvgl::lvgl
     box2d
     smooth_ui_toolkit
@@ -209,6 +208,9 @@ target_link_libraries(${FILES_BIN_NAME} PRIVATE
     ${FILES_SDL_LIBS}
     ${FILES_SYSTEM_LIBS}
 )
+
+add_executable(${FILES_BIN_NAME} src/main.cpp)
+target_link_libraries(${FILES_BIN_NAME} PRIVATE files_core)
 
 set_target_properties(${FILES_BIN_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${FILES_ROOT}/dist"
@@ -330,4 +332,56 @@ if(BUILD_TESTING)
         "${FILES_SRC_DIR}"
     )
     add_test(NAME desktop_entry COMMAND desktop_entry_tests)
+
+    add_executable(external_handler_tests
+        tests/external_handler_test.cpp
+        src/models/file_type_registry.cpp
+        src/preview/external/desktop_entry.cpp
+        src/preview/external/external_handler.cpp
+    )
+    target_include_directories(external_handler_tests PRIVATE
+        "${FILES_SRC_DIR}"
+    )
+    target_link_libraries(external_handler_tests PRIVATE
+        spdlog::spdlog
+        Threads::Threads
+    )
+    add_test(NAME external_handler COMMAND external_handler_tests)
+
+    add_executable(external_preview_tests
+        tests/external_preview_test.cpp
+        src/models/file_type_registry.cpp
+        src/preview/external/desktop_entry.cpp
+        src/preview/external/external_handler.cpp
+        src/preview/external/external_preview.cpp
+        src/preview/preview_support.cpp
+        src/core/files_router.cpp
+    )
+    target_include_directories(external_preview_tests PRIVATE
+        "${FILES_SRC_DIR}"
+    )
+    target_link_libraries(external_preview_tests PRIVATE
+        lvgl::lvgl
+        smooth_ui_toolkit
+        spdlog::spdlog
+        Threads::Threads
+        ${FILES_SYSTEM_LIBS}
+    )
+    add_test(NAME external_preview COMMAND external_preview_tests)
+
+    if(FILES_USE_SDL)
+        add_executable(files_app_input_tests
+            tests/files_app_input_test.cpp
+        )
+        target_link_libraries(files_app_input_tests PRIVATE files_core)
+        if(UNIX AND NOT APPLE)
+            target_link_options(files_app_input_tests PRIVATE "-Wl,--wrap=SDL_GetKeyboardState")
+        endif()
+        add_test(NAME files_app_capture COMMAND files_app_input_tests capture)
+        add_test(NAME files_app_xfiles COMMAND files_app_input_tests xfiles)
+        add_test(NAME files_app_sdlqueue COMMAND files_app_input_tests sdlqueue)
+        if(UNIX AND NOT APPLE)
+            add_test(NAME files_app_esccross COMMAND files_app_input_tests esccross)
+        endif()
+    endif()
 endif()

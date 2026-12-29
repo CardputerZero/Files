@@ -133,16 +133,39 @@ Exec=bin/czpdf
 MimeType=application/pdf;
 ```
 
-- `MimeType=` covers common document types (PDF, XPS, EPUB, FB2, MOBI, CBZ,
-  DjVu, Office and OpenDocument files).
+- `MimeType=` covers the document types Files maps: PDF, XPS/OXPS, EPUB, FB2,
+  MOBI, CBZ, DjVu, DOCX/XLSX/PPTX and ODT/ODS/ODP.
 - `X-Files-Extensions=.pdf;.xps;` claims extensions directly, including types
   Files previews itself.
-- The file path is appended to `Exec`, or replaces `%f`/`%F`/`%u`/`%U`. A
-  relative `Exec` is resolved against `/usr/share/APPLaunch`.
+- Every `%f`, `%F`, `%u` or `%U` field code in `Exec` is replaced by the file
+  path, including inside an argument (for example `--file=%f`); `%%` is a
+  literal `%`, recognized non-file field codes (`%i`, `%c`, `%k` and the
+  deprecated ones) are dropped, and if there is no field code the path is
+  appended as the last argument. The program is run
+  directly without a shell, with `/usr/share/APPLaunch` (the parent of the
+  applications folder) as its working directory. A relative `Exec` is resolved
+  against that same folder.
+- Entries with `Hidden=true`/`Hidden=1`, `NoDisplay=true`, `Terminal=true`,
+  a `Type` other than `Application`, no claimed extensions, an unusable
+  `Exec`, a program that is not a regular executable file, or a `Name` over
+  128 bytes / `Exec` over 512 bytes (or control/NUL characters) are skipped.
+  When several entries claim the same extension, the first by `.desktop`
+  filename is used.
 - Files stops drawing and ignores the keyboard until the app exits, then
-  returns to the file list. The app sees `FILES_OPENED_FROM=1`.
+  returns to the file list. The app inherits Files's environment and sees
+  `FILES_OPENED_FROM=1`; an app wrapped in `sudo` on the device may not receive
+  that variable or appended arguments (the device's `sudo` resets the
+  environment and its rules allow only exact commands).
+- Files waits for and stops only the app process it started; processes the app
+  starts itself are not tracked. Keep these apps single-process. On
+  CardputerZero the app stays in Files's process group, so holding Esc on the
+  launcher still stops both Files and the app.
+- `FILES_KEYBOARD_GRAB=1` grabs the keyboard for Files, so the app and the
+  launcher's hold-Esc handling receive no keys. It is off by default and the
+  packaged launch does not set it.
 - The folder is read each time a file is opened. `FILES_APPLICATIONS_DIR`
-  points it somewhere else for testing.
+  points it somewhere else for testing (relative paths and trailing slashes
+  are normalized).
 
 Keyboard input debug logs can be enabled with:
 
