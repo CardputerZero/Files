@@ -219,7 +219,7 @@ void BrowserViewModel::advanceVolumeNotice()
 bool BrowserViewModel::canOpenUsb() const
 {
     const auto mode = _package_dialog.get().mode;
-    return hasRemovableVolumes() && !_pending_rename.get().active &&
+    return _model.browser().hasRemovableVolumes() && !_pending_rename.get().active &&
            (mode == PackageDialogMode::Closed || mode == PackageDialogMode::Result ||
             mode == PackageDialogMode::ConfirmEject);
 }

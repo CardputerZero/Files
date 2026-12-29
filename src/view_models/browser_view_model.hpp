@@ -50,10 +50,6 @@ public:
     bool openUsb();
     bool canOpenUsb() const;
     bool ejectUsb();
-    bool hasRemovableVolumes() const
-    {
-        return _model.browser().hasRemovableVolumes();
-    }
     auto& volumeNotice()
     {
         return _volume_notice;
