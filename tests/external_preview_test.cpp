@@ -32,6 +32,9 @@ namespace {
 
 class StubPage : public PreviewPage {
 public:
+    explicit StubPage(std::string title) : _title(std::move(title))
+    {
+    }
     const std::string& title() const override
     {
         return _title;
@@ -47,46 +50,55 @@ public:
     }
 
 private:
-    std::string _title = "stub";
+    std::string _title;
 };
 
 class StubSupport : public PreviewSupport {
 public:
+    StubSupport(const char* id, bool claim_all, std::string title)
+        : _id(id), _claim_all(claim_all), _title(std::move(title))
+    {
+    }
     const char* id() const override
     {
-        return "stub";
+        return _id;
     }
     bool supports(const FileEntry& file) const override
     {
-        return file.extension == ".txt" || file.extension == ".prq";
+        return _claim_all || file.extension == ".txt" || file.extension == ".prq";
     }
     std::unique_ptr<PreviewPage> open(const FileEntry&) const override
     {
-        return std::make_unique<StubPage>();
+        return std::make_unique<StubPage>(_title);
     }
+
+private:
+    const char* _id;
+    bool _claim_all;
+    std::string _title;
 };
 
 }  // namespace
 
 std::unique_ptr<PreviewSupport> createVideoPreviewSupport()
 {
-    return std::make_unique<StubSupport>();
+    return std::make_unique<StubSupport>("stub", false, "stub");
 }
 std::unique_ptr<PreviewSupport> createImagePreviewSupport()
 {
-    return std::make_unique<StubSupport>();
+    return std::make_unique<StubSupport>("stub", false, "stub");
 }
 std::unique_ptr<PreviewSupport> createAudioPreviewSupport()
 {
-    return std::make_unique<StubSupport>();
+    return std::make_unique<StubSupport>("stub", false, "stub");
 }
 std::unique_ptr<PreviewSupport> createTextPreviewSupport()
 {
-    return std::make_unique<StubSupport>();
+    return std::make_unique<StubSupport>("stub", false, "stub");
 }
 std::unique_ptr<PreviewSupport> createInfoPreviewSupport()
 {
-    return std::make_unique<StubSupport>();
+    return std::make_unique<StubSupport>("info", true, "info");
 }
 
 }  // namespace files
@@ -175,13 +187,15 @@ struct Fixture {
 
     explicit Fixture(const std::string& name)
     {
-        root = fs::temp_directory_path() / ("files-external-preview-" + name + "-" + std::to_string(::getpid()));
-        fs::remove_all(root);
+        const fs::path raw =
+            fs::temp_directory_path() / ("files-external-preview-" + name + "-" + std::to_string(::getpid()));
+        fs::remove_all(raw);
+        fs::create_directories(raw / "applications");
+        fs::create_directories(raw / "bin");
+        root = fs::weakly_canonical(raw);
         apps = root / "applications";
         bin  = root / "bin";
         log  = root / "handler.log";
-        fs::create_directories(apps);
-        fs::create_directories(bin);
         writeFile(bin / "handler", kScript, true);
         setenv("FILES_APPLICATIONS_DIR", apps.c_str(), 1);
         setenv("TEST_LOG", log.c_str(), 1);
@@ -321,7 +335,10 @@ int main()
 
         auto stub_page = registry.open(plain_text);
         require(stub_page != nullptr && stub_page->title() == "stub", "built-in fallback page still used");
-        require(registry.open(plain_pdf) == nullptr, "unclaimed pdf falls through when no support claims it");
+        auto info_page = registry.open(plain_pdf);
+        require(info_page != nullptr && info_page->title() == "info", "unclaimed pdf falls back to Info");
+        auto direct_info = registry.openWithSupport(plain_pdf, "info");
+        require(direct_info != nullptr && direct_info->title() == "info", "openWithSupport info bypasses external");
 
         std::error_code error;
         fs::remove(f.apps / "handler.desktop", error);

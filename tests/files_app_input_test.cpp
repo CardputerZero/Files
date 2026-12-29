@@ -41,11 +41,12 @@ void require(bool condition, const std::string& message)
 }
 
 uint8_t g_buf[320 * 170 * 2];
-uint32_t g_now = 0;
+
+uint32_t realMs();
 
 uint32_t tickCb()
 {
-    return g_now;
+    return realMs();
 }
 
 void flushCb(lv_display_t* display, const lv_area_t*, uint8_t*)
@@ -77,7 +78,6 @@ void pump(FilesApp& app, int ms)
 {
     const uint32_t end = realMs() + static_cast<uint32_t>(ms);
     while (realMs() < end) {
-        g_now += 5;
         if (!app.hostRenderingSuspended()) {
             lv_timer_handler();
         }
@@ -154,15 +154,17 @@ struct Fixture {
 
     Fixture(const std::string& name)
     {
-        root = fs::temp_directory_path() / ("files-app-input-" + name + "-" + std::to_string(::getpid()));
-        fs::remove_all(root);
+        const fs::path raw =
+            fs::temp_directory_path() / ("files-app-input-" + name + "-" + std::to_string(::getpid()));
+        fs::remove_all(raw);
+        fs::create_directories(raw / "applications");
+        fs::create_directories(raw / "bin");
+        fs::create_directories(raw / "files");
+        root  = fs::weakly_canonical(raw);
         apps  = root / "applications";
         bin   = root / "bin";
         files = root / "files";
         log   = root / "handler.log";
-        fs::create_directories(apps);
-        fs::create_directories(bin);
-        fs::create_directories(files);
         writeFile(bin / "handler", kHandler, true);
         setenv("FILES_APPLICATIONS_DIR", apps.c_str(), 1);
         setenv("TEST_LOG", log.c_str(), 1);
@@ -222,6 +224,8 @@ void runCapture(Fixture& fixture)
 
     key(app, files_key::Help, "", true);
     key(app, files_key::Help, "", false);
+    pump(app, 10);
+    require(!app._help_active && app._help_page == nullptr, "Help key ignored immediately while captured");
     key(app, LV_KEY_DOWN, "", true);
     key(app, LV_KEY_DOWN, "", false);
     key(app, LV_KEY_NEXT, "", true);
@@ -302,12 +306,26 @@ void runSdlQueue(Fixture& fixture)
     pump(app, 80);
     const int index = app._browser_vm.selectedIndex().get();
 
+    SDL_Event seed{};
+    seed.type                     = SDL_KEYDOWN;
+    seed.key.keysym.sym           = SDLK_TAB;
+    seed.key.keysym.scancode      = SDL_SCANCODE_TAB;
+    seed.key.state                = SDL_PRESSED;
+    require(SDL_PushEvent(&seed) == 1, "pre-capture page key queued");
+    require(app._sdl_page_keys.size() == 1, "pre-capture page key marker recorded");
+
     key(app, LV_KEY_ENTER, "", true);
     pump(app, 10);
     key(app, LV_KEY_ENTER, "", false);
     pump(app, 20);
     require(app._router.page() == PageId::Preview && app._current_vm && app._current_vm->capturesInput(),
             "preview active before SDL key injection");
+
+    app.tick(realMs());
+    require(app._sdl_page_keys.empty(), "pre-capture page key markers cleared when capture starts");
+    SDL_Event peeked[8]{};
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) == 0,
+            "pre-capture SDL key event discarded");
 
     SDL_Event events[4]{};
     events[0].type              = SDL_KEYDOWN;
@@ -326,17 +344,69 @@ void runSdlQueue(Fixture& fixture)
     for (const SDL_Event& event : events) {
         require(SDL_PushEvent(const_cast<SDL_Event*>(&event)) == 1, "SDL key event queued");
     }
-    SDL_Event peeked[4]{};
-    require(SDL_PeepEvents(peeked, 4, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0,
+    SDL_Event mouse_motion{};
+    mouse_motion.type = SDL_MOUSEMOTION;
+    mouse_motion.motion.x = 10;
+    mouse_motion.motion.y = 10;
+    SDL_Event mouse_button{};
+    mouse_button.type = SDL_MOUSEBUTTONDOWN;
+    mouse_button.button.button = SDL_BUTTON_LEFT;
+    require(SDL_PushEvent(&mouse_motion) == 1, "mouse motion queued");
+    require(SDL_PushEvent(&mouse_button) == 1, "mouse button queued");
+    require(app._sdl_page_keys.empty(), "page keys not recorded while captured");
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0,
             "queued key events visible before tick");
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_MOUSEMOTION, SDL_MOUSEWHEEL) > 0,
+            "queued mouse events visible before tick");
 
     app.tick(realMs());
-    require(SDL_PeepEvents(peeked, 4, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) == 0,
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) == 0,
             "key events queued while captured are discarded");
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_MOUSEMOTION, SDL_MOUSEWHEEL) == 0,
+            "mouse events queued while captured are discarded");
     require(app._sdl_page_keys.empty(), "page-key queue cleared while captured");
 
     require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after child exits");
     require(app._browser_vm.selectedIndex().get() == index, "stale SDL events did not move selection");
+}
+
+void runInfo(Fixture& fixture)
+{
+    fixture.writeTestFile("doc.pdf");
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    const int index = app._browser_vm.selectedIndex().get();
+    tap(app, LV_KEY_ENTER);
+    pump(app, 50);
+    require(app._router.page() == PageId::Preview, "unclaimed pdf opens a preview");
+    PreviewPage* page = app._model.preview().page().get();
+    require(page != nullptr && page->title() == "doc.pdf", "unclaimed pdf falls back to the built-in Info page");
+    require(!page->capturesInput() && !page->suspendsHostRendering(), "built-in Info page does not capture input");
+    require(app._browser_vm.status().get() != "No preview available", "no preview error for unclaimed pdf");
+    tap(app, LV_KEY_ESC);
+    pump(app, 40);
+    require(app._router.page() == PageId::Browser, "Esc returns from Info preview");
+    require(app._browser_vm.selectedIndex().get() == index, "selection preserved after Info preview");
+}
+
+void runLongEsc(Fixture& fixture)
+{
+    (void)fixture;
+    FilesApp app(FilesConfig{"/"});
+    app.start();
+    pump(app, 80);
+    require(app._router.page() == PageId::Browser, "root browser opened");
+    require(!app._browser_vm.canGoBack(), "root directory cannot go back");
+    g_esc_down = true;
+    key(app, LV_KEY_ESC, "", true);
+    require(app._esc_exit_armed, "Esc long press armed on root browser");
+    pump(app, 300);
+    require(!app.quitRequested(), "Esc held under 700ms does not quit");
+    pump(app, 450);
+    require(app.quitRequested(), "Esc held 700ms quits Files");
+    g_esc_down = false;
+    key(app, LV_KEY_ESC, "", false);
 }
 
 }  // namespace
@@ -355,7 +425,7 @@ extern "C" const Uint8* __wrap_SDL_GetKeyboardState(int* numkeys)
 
 int main(int argc, char** argv)
 {
-    require(argc >= 2, "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue>");
+    require(argc >= 2, "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue|info|longesc>");
     const std::string mode = argv[1];
     initLvgl();
 #if LV_USE_SDL
@@ -371,6 +441,10 @@ int main(int argc, char** argv)
         runEscCross(fixture);
     } else if (mode == "sdlqueue") {
         runSdlQueue(fixture);
+    } else if (mode == "info") {
+        runInfo(fixture);
+    } else if (mode == "longesc") {
+        runLongEsc(fixture);
     } else {
         require(false, "unknown mode " + mode);
     }

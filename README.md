@@ -144,7 +144,11 @@ MimeType=application/pdf;
   appended as the last argument. The program is run
   directly without a shell, with `/usr/share/APPLaunch` (the parent of the
   applications folder) as its working directory. A relative `Exec` is resolved
-  against that same folder.
+  against that same folder. Files does not apply the launcher's `Exec`
+  allowlist or shell-metacharacter policy: a non-absolute program is resolved
+  only under that folder, and shell metacharacters are passed literally because
+  no shell is used. An entry without a `Name` uses its program path as the
+  display name.
 - Entries with `Hidden=true`/`Hidden=1`, `NoDisplay=true`, `Terminal=true`,
   a `Type` other than `Application`, no claimed extensions, an unusable
   `Exec`, a program that is not a regular executable file, or a `Name` over
@@ -154,8 +158,9 @@ MimeType=application/pdf;
 - Files stops drawing and ignores the keyboard until the app exits, then
   returns to the file list. The app inherits Files's environment and sees
   `FILES_OPENED_FROM=1`; an app wrapped in `sudo` on the device may not receive
-  that variable or appended arguments (the device's `sudo` resets the
-  environment and its rules allow only exact commands).
+  that variable or file arguments (whether appended or substituted for a
+  field code), because the device's `sudo` resets the environment and its
+  rules allow only exact commands.
 - Files waits for and stops only the app process it started; processes the app
   starts itself are not tracked. Keep these apps single-process. On
   CardputerZero the app stays in Files's process group, so holding Esc on the

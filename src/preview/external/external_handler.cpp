@@ -111,7 +111,11 @@ std::string normalizeApplicationDir(const std::string& dir)
             normalized = std::filesystem::path(dir);
         }
     }
-    return normalized.lexically_normal().string();
+    std::string out = normalized.lexically_normal().string();
+    while (out.size() > 1 && out.back() == '/') {
+        out.pop_back();
+    }
+    return out;
 }
 
 std::string externalApplicationsDir()

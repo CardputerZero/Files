@@ -6,7 +6,7 @@ namespace files {
 
 // Opens a file in another installed APPLaunch app.
 //
-// Any .desktop file in the APPLaunch applications folder that lists
+// A usable .desktop entry in the APPLaunch applications folder that lists
 // MimeType=... (for example "application/pdf;") or X-Files-Extensions=...
 // (for example ".pdf;.xps;") becomes the handler for those files. Files runs
 // its Exec with the file path in place of each %f/%F/%u/%U field code (or as

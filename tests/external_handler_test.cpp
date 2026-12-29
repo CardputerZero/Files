@@ -44,12 +44,14 @@ struct Fixture {
 
     explicit Fixture(const std::string& name)
     {
-        root = fs::temp_directory_path() / ("files-external-handler-" + name + "-" + std::to_string(::getpid()));
-        fs::remove_all(root);
+        const fs::path raw =
+            fs::temp_directory_path() / ("files-external-handler-" + name + "-" + std::to_string(::getpid()));
+        fs::remove_all(raw);
+        fs::create_directories(raw / "applications");
+        fs::create_directories(raw / "bin");
+        root = fs::weakly_canonical(raw);
         apps = root / "applications";
         bin  = root / "bin";
-        fs::create_directories(apps);
-        fs::create_directories(bin);
         writeFile(bin / "tool", "#!/bin/sh\nexit 0\n", true);
         setenv("FILES_APPLICATIONS_DIR", apps.c_str(), 1);
     }
@@ -191,6 +193,11 @@ int main()
         require(files::normalizeApplicationDir("").empty(), "empty applications dir normalizes to empty");
         require(files::normalizeApplicationDir(f.root.string() + "/") == f.root.string(),
                 "trailing slash removed by normalization");
+        require(files::normalizeApplicationDir((f.root / "missing").string() + "/") == (f.root / "missing").string(),
+                "missing directory with trailing slash normalized");
+        require(files::normalizeApplicationDir((f.root / "missing").string() + "/..") == f.root.string(),
+                "dot-dot through a missing directory normalized");
+        require(files::normalizeApplicationDir("/") == "/", "root directory preserved");
         unsetenv("FILES_APPLICATIONS_DIR");
         require(files::externalApplicationsDir() == "/usr/share/APPLaunch/applications",
                 "default applications dir when env is unset");

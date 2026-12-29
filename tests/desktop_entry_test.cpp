@@ -59,6 +59,8 @@ int main()
                 Args({"bin/viewer", "--copy=" + file, "--also=" + file}),
             "several embedded field codes");
     require(expand("bin/viewer %i %c %k %f", file) == Args({"bin/viewer", file}), "other field codes dropped");
+    require(expand("bin/viewer %d %D %n %N %v %m %f", file) == Args({"bin/viewer", file}),
+            "deprecated field codes dropped");
     require(expand("bin/viewer --title=%c", file) == Args({"bin/viewer", "--title=", file}),
             "embedded non-file field code dropped");
     require(expand("bin/viewer --label=100%%", file) == Args({"bin/viewer", "--label=100%", file}), "%% unescaped");

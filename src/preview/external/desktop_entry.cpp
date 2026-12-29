@@ -231,8 +231,8 @@ bool splitDesktopExec(const std::string& exec, std::vector<ExecArgument>& argv)
 
     std::vector<ExecArgument> out;
     bool hasFileCode = false;
-    for (const std::string& token : tokens) {
-        ExecArgument arg = makeArgument(token);
+    for (const std::string& raw : tokens) {
+        ExecArgument arg = makeArgument(raw);
         if (arg.parts.empty()) {
             continue;
         }

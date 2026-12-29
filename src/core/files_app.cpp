@@ -682,6 +682,7 @@ void FilesApp::discardSdlInput()
 {
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_KEYDOWN, SDL_TEXTINPUT);
+    SDL_FlushEvents(SDL_MOUSEMOTION, SDL_MOUSEWHEEL);
     std::lock_guard<std::mutex> lock(_sdl_page_keys_mutex);
     _sdl_page_keys.clear();
 }
