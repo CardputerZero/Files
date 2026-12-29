@@ -4,7 +4,9 @@
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -139,6 +141,7 @@ std::vector<ExternalHandler> findExternalHandlers(const std::string& extension)
     const std::string root = parentDir(dir);
     DIR* d                 = ::opendir(dir.c_str());
     if (!d) {
+        spdlog::warn("ExternalPreview: cannot open applications directory {}: {}", dir, std::strerror(errno));
         return handlers;
     }
     std::vector<std::string> names;

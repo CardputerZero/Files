@@ -131,6 +131,7 @@ private:
     smooth_ui_toolkit::SingleObservable<PendingOpenWith> _pending_open_with{PendingOpenWith{}};
     std::vector<BrowserAction> _action_list;
     std::vector<ExternalHandler> _open_with_handlers;
+    std::string _deferred_status;
     PendingCopyFile _pending_copy;
     smooth_ui_toolkit::SingleObservable<uint32_t> _magic{0};
     int _held_selection_direction  = 0;

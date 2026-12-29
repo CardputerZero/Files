@@ -1,5 +1,6 @@
 #include "preview/external/open_with_defaults.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -74,6 +75,7 @@ int main()
         require(!defaults.has(".pdf"), "missing file has no default");
         require(defaults.get(".pdf").empty(), "missing file get is empty");
         require(defaults.get("").empty(), "empty extension has no default");
+        require(!defaults.has(""), "empty extension has no default entry");
         require(defaults.clear(".pdf"), "clear missing entry returns true");
         require(!defaults.clear(""), "clear rejects empty extension");
         require(!defaults.set("", "x.desktop"), "set rejects empty extension");
@@ -136,6 +138,59 @@ int main()
 
         files::OpenWithDefaults no_path("");
         require(!no_path.set(".pdf", "czpdf.desktop"), "empty config path cannot be written");
+        files::OpenWithDefaults no_load(blocked.string());
+        require(!no_load.set(".pdf", "czpdf.desktop"), "cannot create parent directory fails");
+        files::OpenWithDefaults dir_target(f.root.string());
+        require(!dir_target.set(".pdf", "czpdf.desktop"), "rename over a directory fails");
+
+        if (::geteuid() != 0) {
+            const fs::path unreadable = f.root / "unreadable.conf";
+            writeFile(unreadable, ".txt=keep.desktop\n");
+            fs::permissions(unreadable, fs::perms::none);
+            files::OpenWithDefaults locked(unreadable.string());
+            locked.load();
+            require(!locked.has(".txt"), "unreadable config is ignored");
+            require(!locked.set(".pdf", "czpdf.desktop"), "unreadable config is not overwritten");
+            fs::permissions(unreadable, fs::perms::owner_all);
+            require(readFile(unreadable) == ".txt=keep.desktop\n", "unreadable config data preserved");
+        }
+    }
+
+    {
+        Fixture f("limits");
+        std::string content = ".ok=good.desktop\n.long=" + std::string(520, 'a') + "\n";
+        for (int i = 0; i < 70; ++i) {
+            char key[16] = {};
+            std::snprintf(key, sizeof(key), ".e%02d", i);
+            content += std::string(key) + "=app.desktop\n";
+        }
+        writeFile(f.config, content);
+        files::OpenWithDefaults defaults(f.config.string());
+        defaults.load();
+        require(defaults.get(".ok") == "good.desktop", "valid line before overlong line kept");
+        require(!defaults.has(".long"), "overlong line ignored");
+        require(defaults.has(".e62"), "64th entry accepted");
+        require(!defaults.has(".e63"), "entries beyond 64 ignored");
+        require(!defaults.set(".new", "x.desktop"), "set rejects new entry above cap");
+        require(defaults.set(".ok", "other.desktop"), "set still updates existing entry at cap");
+        require(!defaults.set(".pdf", std::string(256, 'a')), "overlong value rejected");
+        require(!defaults.set("." + std::string(130, 'a'), "x.desktop"), "overlong key rejected");
+        require(!defaults.set(".pdf", " lead.desktop"), "leading-space value rejected");
+        require(!defaults.set(".pdf", "trail.desktop "), "trailing-space value rejected");
+        require(!defaults.has(".pdf"), "rejected values not stored");
+    }
+
+    {
+        Fixture f("too-large");
+        std::string content = ".keep=good.desktop\n";
+        content.append(70 * 1024, 'x');
+        writeFile(f.config, content);
+        files::OpenWithDefaults defaults(f.config.string());
+        defaults.load();
+        require(!defaults.has(".keep"), "oversized config file rejected");
+        require(!defaults.set(".pdf", "czpdf.desktop"), "oversized config is not overwritten");
+        require(!defaults.clear(".keep"), "clear refuses oversized config");
+        require(readFile(f.config) == content, "oversized config file left intact");
     }
 
     {

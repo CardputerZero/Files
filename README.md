@@ -171,8 +171,13 @@ MimeType=application/pdf;
   `$XDG_CONFIG_HOME/cardputer-files/open-with.conf` (or
   `$HOME/.config/cardputer-files/open-with.conf` when `XDG_CONFIG_HOME` is
   unset): one `.ext=desktop-filename` or `.ext=builtin` per line. The file is
-  read when Files starts and rewritten when a default changes; malformed
-  lines are ignored. `FILES_OPEN_WITH_CONFIG` overrides the path for testing.
+  read when Files starts and rewritten atomically when a default changes;
+  malformed lines are ignored. Limits: at most 64 KiB, 64 entries and 512
+  bytes per line; keys are limited to 128 bytes and values to 255 bytes with
+  no leading or trailing spaces. An unreadable, non-regular or oversized file
+  is ignored as a whole and is not overwritten, so saving a default fails
+  until the file is fixed. `FILES_OPEN_WITH_CONFIG` overrides the path for
+  testing.
 - The browser action menu (`Tab`) adds `Open with` for files with usable
   handlers and `Forget default` when the extension has a saved default.
   `Forget default` removes the saved default so the next open asks again.

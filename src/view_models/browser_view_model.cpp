@@ -32,6 +32,11 @@ void BrowserViewModel::onEnter()
     _magic_count = 0;
     spdlog::info("BrowserViewModel enter: {}", _model.browser().currentDirectory().get());
     _model.browser().refresh(true);
+    if (!_deferred_status.empty()) {
+        const std::string message = std::move(_deferred_status);
+        _deferred_status.clear();
+        _model.browser().status().set(message);
+    }
 }
 
 void BrowserViewModel::onKey(uint32_t key)
@@ -294,20 +299,28 @@ void BrowserViewModel::openBuiltinPage(const FileEntry& file)
 {
     if (_model.preview().openBuiltin(file)) {
         _router.push(PageId::Preview);
+        return;
+    }
+    if (!_deferred_status.empty()) {
+        _deferred_status.clear();
     } else {
         _model.browser().status().set("No preview available");
-        spdlog::info("BrowserViewModel: no preview support for path='{}'", file.path);
     }
+    spdlog::info("BrowserViewModel: no preview support for path='{}'", file.path);
 }
 
 void BrowserViewModel::openExternalPage(const FileEntry& file, const ExternalHandler& handler)
 {
     if (_model.preview().openExternal(file, handler)) {
         _router.push(PageId::Preview);
+        return;
+    }
+    if (!_deferred_status.empty()) {
+        _deferred_status.clear();
     } else {
         _model.browser().status().set("No preview available");
-        spdlog::info("BrowserViewModel: no external preview for path='{}'", file.path);
     }
+    spdlog::info("BrowserViewModel: no external preview for path='{}'", file.path);
 }
 
 void BrowserViewModel::openWithSelected()
@@ -318,6 +331,7 @@ void BrowserViewModel::openWithSelected()
     }
     std::vector<ExternalHandler> handlers = _model.preview().externalHandlers(*selected);
     if (handlers.empty()) {
+        _model.browser().status().set("No applications available");
         return;
     }
     showOpenWith(*selected, std::move(handlers));
@@ -387,6 +401,7 @@ void BrowserViewModel::confirmOpenWith(bool always)
         const std::string value = builtin ? std::string("builtin") : desktopFileName(chosen);
         if (!_model.preview().setDefaultHandler(pending.file, value)) {
             _model.browser().status().set("Could not save default");
+            _deferred_status = "Could not save default";
             spdlog::warn("BrowserViewModel: could not save default for '{}'", pending.extension);
         }
     }

@@ -69,7 +69,6 @@ constexpr int32_t kDeleteOpenOriginHeight   = 120;
 constexpr int32_t kOpenWithVisibleRows      = 4;
 constexpr int32_t kOpenWithRowY             = 24;
 constexpr int32_t kOpenWithHintY            = 131;
-constexpr int32_t kOpenWithHintEscY         = 149;
 constexpr uint32_t kOpenWithSelectedColor   = 0x474747;
 constexpr int32_t kStatusHudHeight          = 28;
 constexpr int32_t kStatusHudMinWidth        = 96;
@@ -1276,14 +1275,46 @@ private:
 };
 
 class BrowserView::OpenWithDialog {
+    class HintButton {
+    public:
+        HintButton(lv_obj_t* parent, int32_t x, int32_t width, const char* text, lv_color_t bg, lv_color_t fg)
+            : box(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(parent)),
+              label(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(box->raw_ptr()))
+        {
+            box->setSize(width, kDeleteButtonHeight);
+            box->setPos(x, kOpenWithHintY);
+            box->setBgColor(bg);
+            box->setBgOpa(LV_OPA_COVER);
+            box->setRadius(kDeleteButtonRadius);
+            box->setBorderWidth(0);
+            box->setShadowWidth(0);
+            box->setPaddingAll(0);
+            box->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
+            box->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+
+            label->setText(text);
+            label->setTextFont(uiMonoFont12());
+            label->setTextColor(fg);
+            label->setTextAlign(LV_TEXT_ALIGN_CENTER);
+            label->setSize(width, lv_font_get_line_height(uiMonoFont12()));
+            label->align(LV_ALIGN_CENTER, 0, 0);
+        }
+
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> box;
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> label;
+    };
+
 public:
     explicit OpenWithDialog(lv_obj_t* parent)
         : _panel(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(parent)),
           _header(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(_panel->raw_ptr())),
           _title(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(_header->raw_ptr())),
-          _hint_left(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(_panel->raw_ptr())),
-          _hint_right(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(_panel->raw_ptr())),
-          _hint_esc(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(_panel->raw_ptr()))
+          _cancel_button(std::make_unique<HintButton>(_panel->raw_ptr(), 4, 86, "Esc: Cancel",
+                                                      lv_color_hex(0x6D6D6D), lv_color_hex(0xF3F3F3))),
+          _just_once_button(std::make_unique<HintButton>(_panel->raw_ptr(), 93, 122, "Enter: Just once",
+                                                         lv_color_hex(0xFED40D), lv_color_hex(0x5E4D00))),
+          _always_button(std::make_unique<HintButton>(_panel->raw_ptr(), 218, 98, "Tab: Always",
+                                                      lv_color_hex(0x6D6D6D), lv_color_hex(0xF3F3F3)))
     {
         _panel->setSize(kScreenWidth, kScreenHeight);
         _panel->setPos(0, 0);
@@ -1311,15 +1342,12 @@ public:
         _title->setTextColor(lv_color_hex(0xFFFFFF));
         _title->setTextAlign(LV_TEXT_ALIGN_LEFT);
         _title->setLongMode(LV_LABEL_LONG_DOT);
-        _title->setSize(kPathTextWidth, LV_SIZE_CONTENT);
+        _title->setSize(kPathTextWidth, lv_font_get_line_height(uiFont10()));
         _title->align(LV_ALIGN_LEFT_MID, kPathTextX, 0);
 
         for (int32_t i = 0; i < kOpenWithVisibleRows; ++i) {
             _rows.push_back(std::make_unique<Row>(_panel->raw_ptr(), kOpenWithRowY + i * kMenuItemPitch));
         }
-        setupHint(*_hint_left, 10, kOpenWithHintY, 150, LV_TEXT_ALIGN_LEFT, "Enter: Just once");
-        setupHint(*_hint_right, 160, kOpenWithHintY, 150, LV_TEXT_ALIGN_RIGHT, "Tab: Always");
-        setupHint(*_hint_esc, 10, kOpenWithHintEscY, 200, LV_TEXT_ALIGN_LEFT, "Esc: Cancel");
     }
 
     void setPending(const PendingOpenWith& pending)
@@ -1376,7 +1404,7 @@ private:
             label->setTextColor(lv_color_hex(kTextColor));
             label->setLongMode(LV_LABEL_LONG_DOT);
             label->setTextAlign(LV_TEXT_ALIGN_LEFT);
-            label->setSize(kScreenWidth - 24, LV_SIZE_CONTENT);
+            label->setSize(kScreenWidth - 24, lv_font_get_line_height(uiFont14()));
             label->align(LV_ALIGN_LEFT_MID, 12, 0);
         }
 
@@ -1387,21 +1415,10 @@ private:
     std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> _panel;
     std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> _header;
     std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> _title;
-    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> _hint_left;
-    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> _hint_right;
-    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> _hint_esc;
+    std::unique_ptr<HintButton> _cancel_button;
+    std::unique_ptr<HintButton> _just_once_button;
+    std::unique_ptr<HintButton> _always_button;
     std::vector<std::unique_ptr<Row>> _rows;
-
-    static void setupHint(smooth_ui_toolkit::lvgl_cpp::Label& label, int32_t x, int32_t y, int32_t width,
-                          lv_text_align_t align, const char* text)
-    {
-        label.setText(text);
-        label.setTextFont(uiMonoFont12());
-        label.setTextColor(lv_color_hex(0xAAAAAA));
-        label.setTextAlign(align);
-        label.setSize(width, LV_SIZE_CONTENT);
-        label.setPos(x, y);
-    }
 };
 
 class BrowserView::StatusHud {

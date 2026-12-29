@@ -11,6 +11,12 @@
 namespace files {
 namespace {
 
+constexpr size_t kMaxConfigBytes = 64 * 1024;
+constexpr size_t kMaxLineBytes   = 512;
+constexpr size_t kMaxEntries     = 64;
+constexpr size_t kMaxKeyBytes    = 128;
+constexpr size_t kMaxValueBytes  = 255;
+
 std::string trim(const std::string& value)
 {
     size_t begin = 0;
@@ -26,7 +32,7 @@ std::string trim(const std::string& value)
 
 bool validKey(const std::string& key)
 {
-    if (key.size() <= 1 || key.front() != '.') {
+    if (key.size() <= 1 || key.size() > kMaxKeyBytes || key.front() != '.') {
         return false;
     }
     for (unsigned char c : key) {
@@ -39,7 +45,10 @@ bool validKey(const std::string& key)
 
 bool validValue(const std::string& value)
 {
-    if (value.empty()) {
+    if (value.empty() || value.size() > kMaxValueBytes) {
+        return false;
+    }
+    if (value.front() == ' ' || value.front() == '\t' || value.back() == ' ' || value.back() == '\t') {
         return false;
     }
     for (unsigned char c : value) {
@@ -128,16 +137,68 @@ OpenWithDefaults::OpenWithDefaults(std::string path) : _path(std::move(path))
 void OpenWithDefaults::load()
 {
     _defaults.clear();
-    std::ifstream in(_path, std::ios::binary);
-    if (!in) {
+    _read_error = false;
+
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::status(_path, error);
+    if (error) {
+        if (error != std::errc::no_such_file_or_directory) {
+            spdlog::warn("OpenWithDefaults: cannot access {}: {}", _path, error.message());
+            _read_error = true;
+        }
         return;
     }
-    std::string line;
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return;
+    }
+    if (status.type() != std::filesystem::file_type::regular) {
+        spdlog::warn("OpenWithDefaults: {} is not a regular file", _path);
+        _read_error = true;
+        return;
+    }
+    const uintmax_t size = std::filesystem::file_size(_path, error);
+    if (error) {
+        spdlog::warn("OpenWithDefaults: cannot stat {}: {}", _path, error.message());
+        _read_error = true;
+        return;
+    }
+    if (size > kMaxConfigBytes) {
+        spdlog::warn("OpenWithDefaults: {} is too large ({} bytes)", _path, size);
+        _read_error = true;
+        return;
+    }
+
+    std::ifstream in(_path, std::ios::binary);
+    if (!in) {
+        spdlog::warn("OpenWithDefaults: cannot read {}", _path);
+        _read_error = true;
+        return;
+    }
+    std::string content(static_cast<size_t>(size), '\0');
+    if (size > 0) {
+        in.read(content.data(), static_cast<std::streamsize>(size));
+        if (in.bad()) {
+            spdlog::warn("OpenWithDefaults: read failed for {}", _path);
+            _read_error = true;
+            return;
+        }
+        content.resize(static_cast<size_t>(in.gcount()));
+    }
+
     size_t line_number = 0;
-    while (std::getline(in, line)) {
+    size_t start       = 0;
+    while (start <= content.size()) {
+        const size_t newline = content.find('\n', start);
+        const size_t end     = newline == std::string::npos ? content.size() : newline;
+        std::string line     = content.substr(start, end - start);
+        start                = newline == std::string::npos ? content.size() + 1 : newline + 1;
         ++line_number;
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
+        }
+        if (line.size() > kMaxLineBytes) {
+            spdlog::warn("OpenWithDefaults: ignoring overlong line {} in {}", line_number, _path);
+            continue;
         }
         const std::string trimmed = trim(line);
         if (trimmed.empty() || trimmed.front() == '#') {
@@ -154,7 +215,12 @@ void OpenWithDefaults::load()
             spdlog::warn("OpenWithDefaults: ignoring invalid line {} in {}", line_number, _path);
             continue;
         }
-        _defaults[normalizedKey(raw_key)] = value;
+        const std::string key = normalizedKey(raw_key);
+        if (_defaults.find(key) == _defaults.end() && _defaults.size() >= kMaxEntries) {
+            spdlog::warn("OpenWithDefaults: too many defaults in {}, ignoring line {}", _path, line_number);
+            continue;
+        }
+        _defaults[key] = value;
     }
 }
 
@@ -169,7 +235,10 @@ std::string OpenWithDefaults::get(const std::string& extension) const
 
 bool OpenWithDefaults::has(const std::string& extension) const
 {
-    return !get(extension).empty();
+    if (extension.empty()) {
+        return false;
+    }
+    return _defaults.find(normalizedKey(extension)) != _defaults.end();
 }
 
 bool OpenWithDefaults::set(const std::string& extension, const std::string& value)
@@ -178,12 +247,21 @@ bool OpenWithDefaults::set(const std::string& extension, const std::string& valu
     if (!validKey(key) || !validValue(value)) {
         return false;
     }
+    if (_read_error) {
+        spdlog::warn("OpenWithDefaults: refusing to overwrite unreadable {}", _path);
+        return false;
+    }
+    if (_defaults.find(key) == _defaults.end() && _defaults.size() >= kMaxEntries) {
+        spdlog::warn("OpenWithDefaults: too many defaults in {}", _path);
+        return false;
+    }
     std::map<std::string, std::string> updated = _defaults;
     updated[key]                               = value;
     if (!writeAtomically(_path, updated)) {
         return false;
     }
     _defaults = std::move(updated);
+    _read_error = false;
     return true;
 }
 
@@ -191,6 +269,10 @@ bool OpenWithDefaults::clear(const std::string& extension)
 {
     const std::string key = normalizedKey(extension);
     if (!validKey(key)) {
+        return false;
+    }
+    if (_read_error) {
+        spdlog::warn("OpenWithDefaults: refusing to overwrite unreadable {}", _path);
         return false;
     }
     if (_defaults.find(key) == _defaults.end()) {

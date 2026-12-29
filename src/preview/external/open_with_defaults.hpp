@@ -24,6 +24,7 @@ public:
 private:
     std::string _path;
     std::map<std::string, std::string> _defaults;
+    bool _read_error = false;
 };
 
 }  // namespace files
