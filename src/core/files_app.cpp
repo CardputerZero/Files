@@ -541,7 +541,7 @@ void FilesApp::createVolumeNotice()
     lv_obj_set_style_bg_color(_volume_notice, lv_color_hex(0x30302B), 0);
     lv_obj_set_style_bg_opa(_volume_notice, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(_volume_notice, 5, 0);
-    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -7);
+    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -38);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_SCROLLABLE);
     _browser_vm.volumeNotice().observe(this, onVolumeNoticeChanged);

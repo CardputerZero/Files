@@ -1613,6 +1613,13 @@ void BrowserView::onExit()
 
 void BrowserView::tick(uint32_t nowMs)
 {
+    const bool canOpenUsb = _vm.canOpenUsb();
+    if (canOpenUsb != _usb_hint_visible) {
+        _usb_hint_visible = canOpenUsb;
+        if (_package_panel) {
+            _package_panel->setUsbHint(canOpenUsb);
+        }
+    }
     if (_file_list) {
         _file_list->update(nowMs);
     }
@@ -1871,12 +1878,14 @@ void BrowserView::onPendingRenameNameChanged(void* context, const std::string& n
 
 void BrowserView::onPackageDialogChanged(void* context, const PackageDialog& dialog)
 {
-    auto* self = static_cast<BrowserView*>(context);
+    auto* self              = static_cast<BrowserView*>(context);
+    const bool canOpenUsb   = self->_vm.canOpenUsb();
+    self->_usb_hint_visible = canOpenUsb;
     if (dialog.mode != PackageDialogMode::Closed) {
         self->dismissTipsHud();
     }
     if (self->_package_panel) {
-        self->_package_panel->setDialog(dialog, self->_vm.canOpenUsb());
+        self->_package_panel->setDialog(dialog, canOpenUsb);
         self->updateCursorTarget();
     }
 }

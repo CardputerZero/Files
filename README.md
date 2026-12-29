@@ -145,7 +145,7 @@ space appears next to each drive above Home and File system. Files does not
 mount drives itself, so the system must mount the drive first for example under
 `/media/<user>`. You can reach Places with **Esc** or **Tab → Places**; from
 `/`, Esc returns to Places. Hold **Esc** at Places to exit. When a drive appears
-while Files is open, press **U** during the notification to open it; with
+while Files is open, press **U** to open it; with
 several drives connected, **U** opens Places with one drive selected. **E**
 ejects the selected drive in Places or the current drive while browsing a
 drive. To disconnect a drive, select it in Places and press **E**, or choose

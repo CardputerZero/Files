@@ -43,6 +43,7 @@ private:
     std::unique_ptr<PackagePanel> _package_panel;
     std::unique_ptr<StatusHud> _status_hud;
     std::unique_ptr<TipsHud> _tips_hud;
+    bool _usb_hint_visible = false;
     std::unique_ptr<MagicView> _magic_view;
     uint32_t _magic_serial_seen = 0;
     bool _tips_hud_shown        = false;

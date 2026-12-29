@@ -60,10 +60,6 @@ public:
                packageDialogOpen();
     }
     bool canEject() const;
-    bool inPlaces() const
-    {
-        return _model.browser().inPlaces();
-    }
 
     smooth_ui_toolkit::SingleObservable<std::string>& currentDirectory()
     {
