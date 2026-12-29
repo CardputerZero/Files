@@ -430,6 +430,17 @@ bool screenLabelContains(lv_obj_t* root, const std::string& needle)
     return findLabelContaining(root, needle) != nullptr;
 }
 
+bool labelVisibleInsideScreen(const std::string& needle)
+{
+    lv_obj_t* label = findLabelContaining(lv_screen_active(), needle);
+    if (!label) {
+        return false;
+    }
+    lv_area_t area{};
+    lv_obj_get_coords(label, &area);
+    return area.x1 >= 0 && area.x2 < 320 && area.y1 >= 0 && area.y2 < 170;
+}
+
 void runInfo(Fixture& fixture)
 {
     fixture.writeTestFile("doc.pdf", std::string("%PDF-1.4\n\0\1\2", 13));
@@ -691,11 +702,11 @@ void runSaveFail(Fixture& fixture)
     require(app._browser_vm.status().get() == "Could not save default", "save failure reports status");
     require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "handler started after save failure");
     require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after handler exits");
-    pump(app, 40);
+    pump(app, 550);
     require(app._browser_vm.status().get() == "Could not save default",
             "save failure status survives returning to browser");
-    require(screenLabelContains(lv_screen_active(), "Could not save default"),
-            "save failure message visible after returning to browser");
+    require(labelVisibleInsideScreen("Could not save default"),
+            "save failure message visible on screen after returning to browser");
 
     tap(app, LV_KEY_ENTER);
     pump(app, 30);
@@ -708,12 +719,12 @@ void runSaveFail(Fixture& fixture)
     require(app._router.page() == PageId::Preview && app._current_vm && !app._current_vm->capturesInput(),
             "chosen builtin preview still opens when saving default fails");
     tap(app, LV_KEY_ESC);
-    pump(app, 40);
+    pump(app, 550);
     require(app._router.page() == PageId::Browser, "returns from builtin preview");
     require(app._browser_vm.status().get() == "Could not save default",
             "builtin save failure status survives returning to browser");
-    require(screenLabelContains(lv_screen_active(), "Could not save default"),
-            "builtin save failure message visible after returning to browser");
+    require(labelVisibleInsideScreen("Could not save default"),
+            "builtin save failure message visible on screen after returning to browser");
 }
 
 void runChooserBuiltin(Fixture& fixture)
@@ -968,8 +979,9 @@ void runOpenWithGone(Fixture& fixture)
     require(app._router.page() == PageId::Browser, "vanished app stays on browser");
     require(app._browser_vm.status().get() == "No applications available",
             "vanished app reports no applications available");
-    require(screenLabelContains(lv_screen_active(), "No applications available"),
-            "vanished app message visible to user");
+    pump(app, 550);
+    require(labelVisibleInsideScreen("No applications available"),
+            "vanished app message visible on screen");
 }
 
 void runChooserLong(Fixture& fixture)
@@ -1013,10 +1025,27 @@ void runChooserLong(Fixture& fixture)
     lv_area_t builtin_area{};
     lv_obj_get_coords(builtin, &builtin_area);
     require(row_area.y2 <= builtin_area.y1, "long app row does not overlap next row");
-    require(screenLabelContains(lv_screen_active(), "Enter: Just once") &&
-                screenLabelContains(lv_screen_active(), "Tab: Always") &&
-                screenLabelContains(lv_screen_active(), "Esc: Cancel"),
-            "chooser button labels visible");
+    auto checkHint = [&](const char* text) {
+        lv_obj_t* label = findLabelContaining(lv_screen_active(), text);
+        require(label != nullptr, std::string("chooser button label present: ") + text);
+        lv_obj_t* box = lv_obj_get_parent(label);
+        require(box != nullptr, std::string("chooser button box present: ") + text);
+        lv_area_t box_area{};
+        lv_area_t label_area{};
+        lv_obj_get_coords(box, &box_area);
+        lv_obj_get_coords(label, &label_area);
+        require(box_area.x1 >= 0 && box_area.x2 < 320 && box_area.y1 >= 0 && box_area.y2 < 170,
+                std::string("chooser button box inside screen: ") + text);
+        require(label_area.x1 >= box_area.x1 && label_area.x2 <= box_area.x2 && label_area.y1 >= box_area.y1 &&
+                    label_area.y2 <= box_area.y2,
+                std::string("chooser button text inside its box: ") + text);
+        return box_area;
+    };
+    const lv_area_t cancel_box   = checkHint("Esc: Cancel");
+    const lv_area_t just_box     = checkHint("Enter: Just once");
+    const lv_area_t always_box   = checkHint("Tab: Always");
+    require(cancel_box.x2 < just_box.x1 && just_box.x2 < always_box.x1,
+            "chooser buttons do not overlap horizontally");
     tap(app, LV_KEY_ESC);
     pump(app, 20);
     require(!app._browser_vm.pendingOpenWith().get().active, "Esc closes long chooser");

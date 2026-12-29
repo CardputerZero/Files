@@ -173,11 +173,13 @@ MimeType=application/pdf;
   unset): one `.ext=desktop-filename` or `.ext=builtin` per line. The file is
   read when Files starts and rewritten atomically when a default changes;
   malformed lines are ignored. Limits: at most 64 KiB, 64 entries and 512
-  bytes per line; keys are limited to 128 bytes and values to 255 bytes with
-  no leading or trailing spaces. An unreadable, non-regular or oversized file
-  is ignored as a whole and is not overwritten, so saving a default fails
-  until the file is fixed. `FILES_OPEN_WITH_CONFIG` overrides the path for
-  testing.
+  bytes per line; keys are limited to 128 bytes and values to 255 bytes.
+  Whitespace around keys and values is trimmed when the file is loaded, while
+  saving a value with leading or trailing spaces (for example a `.desktop`
+  filename starting with a space) is rejected. An unreadable, non-regular or
+  oversized file is ignored as a whole and is not overwritten, so saving a
+  default fails until the file is fixed; a fixed file is read on the next
+  Files start. `FILES_OPEN_WITH_CONFIG` overrides the path for testing.
 - The browser action menu (`Tab`) adds `Open with` for files with usable
   handlers and `Forget default` when the extension has a saved default.
   `Forget default` removes the saved default so the next open asks again.

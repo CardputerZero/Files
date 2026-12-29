@@ -173,11 +173,23 @@ int main()
         require(!defaults.has(".e63"), "entries beyond 64 ignored");
         require(!defaults.set(".new", "x.desktop"), "set rejects new entry above cap");
         require(defaults.set(".ok", "other.desktop"), "set still updates existing entry at cap");
-        require(!defaults.set(".pdf", std::string(256, 'a')), "overlong value rejected");
-        require(!defaults.set("." + std::string(130, 'a'), "x.desktop"), "overlong key rejected");
-        require(!defaults.set(".pdf", " lead.desktop"), "leading-space value rejected");
-        require(!defaults.set(".pdf", "trail.desktop "), "trailing-space value rejected");
-        require(!defaults.has(".pdf"), "rejected values not stored");
+    }
+
+    {
+        Fixture f("value-limits");
+        files::OpenWithDefaults defaults(f.config.string());
+        defaults.load();
+        const std::string max_value(255, 'a');
+        require(defaults.set(".pdf", max_value), "255-byte value accepted");
+        require(defaults.get(".pdf") == max_value, "255-byte value stored");
+        require(!defaults.set(".pdf", std::string(256, 'a')), "256-byte value rejected");
+        require(defaults.get(".pdf") == max_value, "rejected overlong value keeps previous value");
+        const std::string max_key = "." + std::string(127, 'k');
+        require(defaults.set(max_key, "x.desktop"), "128-byte key accepted");
+        require(!defaults.set("." + std::string(128, 'k'), "x.desktop"), "129-byte key rejected");
+        require(!defaults.set(".lead", " lead.desktop"), "leading-space value rejected");
+        require(!defaults.set(".trail", "trail.desktop "), "trailing-space value rejected");
+        require(!defaults.has(".lead") && !defaults.has(".trail"), "rejected whitespace values not stored");
     }
 
     {
