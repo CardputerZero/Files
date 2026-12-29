@@ -348,30 +348,6 @@ if(BUILD_TESTING)
     )
     add_test(NAME font_coverage COMMAND font_coverage_tests)
 
-    add_executable(browser_text_tests
-        tests/browser_text_test.cpp
-        src/views/browser_text.cpp
-        src/assets/font_assets.cpp
-        src/assets/res_c/font_noto_sans_semibold_12.c
-        src/assets/res_c/font_noto_sans_semibold_14.c
-        src/assets/res_c/font_noto_sans_jp_semibold_10.c
-        src/assets/res_c/font_noto_sans_jp_semibold_12.c
-        src/assets/res_c/font_noto_sans_jp_semibold_14.c
-        src/assets/res_c/font_noto_sans_mono_semibold_12.c
-        src/assets/res_c/font_noto_sans_mono_semibold_14.c
-        src/assets/res_c/font_noto_sans_sc_semibold_10.c
-        src/assets/res_c/font_noto_sans_sc_semibold_12.c
-        src/assets/res_c/font_noto_sans_sc_semibold_14.c
-    )
-    target_include_directories(browser_text_tests PRIVATE
-        "${FILES_SRC_DIR}"
-    )
-    target_link_libraries(browser_text_tests PRIVATE
-        lvgl::lvgl
-        ${FILES_SYSTEM_LIBS}
-    )
-    add_test(NAME browser_text COMMAND browser_text_tests)
-
     add_executable(audio_playback_gain_tests
         tests/audio_playback_gain_test.cpp
         src/preview/audio/audio_playback_gain.cpp

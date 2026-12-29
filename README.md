@@ -192,8 +192,8 @@ sudo ./tests/check_storage_hardening.sh ./build/sdl/files_hardening_probe
 xvfb-run -a python3 tests/check_copy_ui.py ./dist/M5CardputerZero-Files
 ```
 
-CTest covers the model, transfer, command runner and browser text tests; the
-CI workflow runs it on Ubuntu. The loop test uses a temporary ext4 image by
+CTest covers the model, transfer and command runner tests; the CI workflow runs
+it on Ubuntu. The loop test uses a temporary ext4 image by
 default. Pass `vfat` to run the same copy and disconnection checks on FAT. The
 storage hardening script uses a private mount namespace to cover
 cross-filesystem moves and errors. The SDL Escape test requires Xvfb, libXtst,

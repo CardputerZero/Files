@@ -541,7 +541,7 @@ void FilesApp::createVolumeNotice()
     lv_obj_set_style_bg_color(_volume_notice, lv_color_hex(0x30302B), 0);
     lv_obj_set_style_bg_opa(_volume_notice, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(_volume_notice, 5, 0);
-    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -57);
+    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -7);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_SCROLLABLE);
     _browser_vm.volumeNotice().observe(this, onVolumeNoticeChanged);
@@ -581,7 +581,7 @@ void FilesApp::createExitHint()
         return;
     }
 
-    lv_label_set_text(_exit_hint, "Hold Esc to exit");
+    lv_label_set_text(_exit_hint, "Hold ESC to exit");
     lv_obj_set_size(_exit_hint, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_text_font(_exit_hint, uiMonoFont12(), LV_PART_MAIN);
     lv_obj_set_style_text_color(_exit_hint, lv_color_hex(0xFED40D), LV_PART_MAIN);
