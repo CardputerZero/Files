@@ -678,7 +678,8 @@ void BrowserViewModel::startEject()
             });
     } catch (const std::exception& error) {
         spdlog::error("BrowserViewModel: could not start eject: {}", error.what());
-        _package_dialog.set({PackageDialogMode::Result, title, std::string("Could not start: ") + error.what()});
+        _package_dialog.set(
+            {PackageDialogMode::Result, title, std::string("Could not start: ") + error.what(), _eject_mount_id});
         return;
     }
     _package_dialog.set({PackageDialogMode::Ejecting, title, initial});
