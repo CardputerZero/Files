@@ -557,7 +557,8 @@ void FilesApp::onVolumeNoticeChanged(void* context, const VolumeNotice& notice)
 void FilesApp::updateVolumeNoticeVisibility(uint32_t nowMs)
 {
     const auto& notice = _browser_vm.volumeNotice().get();
-    const bool visible = !notice.text.empty() && !_help_active && !_browser_vm.modalInputActive() && !_esc_exit_armed;
+    const bool visible = !notice.text.empty() && _router.page() != PageId::Preview && !_help_active &&
+                         !_browser_vm.modalInputActive() && !_esc_exit_armed;
     _browser_vm.setVolumeNoticeVisible(visible, nowMs);
     if (visible == !lv_obj_has_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN)) {
         return;
