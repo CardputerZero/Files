@@ -1,6 +1,7 @@
 #include "preview/preview_support.hpp"
 
 #include "preview/audio/audio_preview.hpp"
+#include "preview/external/external_handler.hpp"
 #include "preview/external/external_preview.hpp"
 #include "preview/image/image_preview.hpp"
 #include "preview/info/info_preview.hpp"
@@ -317,6 +318,53 @@ int main()
                 }),
                 "page closes after exec failure");
         require(!page->capturesInput() && !page->suspendsHostRendering(), "state cleared after exec failure");
+    }
+
+    {
+        Fixture f("builtin-and-choice");
+        f.writeDesktop("a_first.desktop",
+                       "[Desktop Entry]\nName=First\nExec=bin/handler %f\nType=Application\n"
+                       "X-Files-Extensions=.prq;\n");
+        f.writeDesktop("b_second.desktop",
+                       "[Desktop Entry]\nName=Second\nExec=bin/second %f\nType=Application\n"
+                       "X-Files-Extensions=.prq;\n");
+        writeFile(f.bin / "second",
+                  "#!/bin/sh\n"
+                  "echo which=second > \"$TEST_LOG.tmp\"\n"
+                  "mv \"$TEST_LOG.tmp\" \"$TEST_LOG\"\n"
+                  "sleep 0.05\n"
+                  "exit 0\n",
+                  true);
+        const FileEntry file = f.makeFile("doc.prq", ".prq");
+
+        PreviewRegistry registry;
+        auto builtin = registry.openBuiltin(file);
+        require(builtin != nullptr && builtin->title() == "stub", "openBuiltin skips external support");
+        require(!builtin->capturesInput(), "openBuiltin does not capture input");
+        auto normal = registry.open(file);
+        require(normal != nullptr && normal->title() == "doc.prq", "open still prefers external support");
+
+        const std::vector<ExternalHandler> handlers = findExternalHandlers(".prq");
+        require(handlers.size() == 2 && handlers[0].name == "First" && handlers[1].name == "Second",
+                "findExternalHandlers lists all usable entries in order");
+        FileEntry directory;
+        directory.path      = f.root.string();
+        directory.extension = ".prq";
+        directory.directory = true;
+        require(registry.openBuiltin(directory) == nullptr, "openBuiltin refuses a directory entry");
+        require(createExternalPreviewPage(directory, handlers[1]) == nullptr,
+                "chosen handler factory refuses a directory entry");
+        auto chosen = createExternalPreviewPage(file, handlers[1]);
+        require(chosen != nullptr, "chosen handler page created");
+        chosen->attach(nullptr);
+        require(waitUntil([&]() { return fs::exists(f.log); }), "chosen handler started");
+        require(readFile(f.log).find("which=second") != std::string::npos,
+                "chosen handler runs instead of the first sorted handler");
+        require(waitUntil([&]() {
+                    chosen->tick(0);
+                    return chosen->shouldClose();
+                }),
+                "chosen handler page closes after exit");
     }
 
     {

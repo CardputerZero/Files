@@ -348,6 +348,20 @@ if(BUILD_TESTING)
     )
     add_test(NAME external_handler COMMAND external_handler_tests)
 
+    add_executable(open_with_defaults_tests
+        tests/open_with_defaults_test.cpp
+        src/models/file_type_registry.cpp
+        src/preview/external/open_with_defaults.cpp
+    )
+    target_include_directories(open_with_defaults_tests PRIVATE
+        "${FILES_SRC_DIR}"
+    )
+    target_link_libraries(open_with_defaults_tests PRIVATE
+        spdlog::spdlog
+        Threads::Threads
+    )
+    add_test(NAME open_with_defaults COMMAND open_with_defaults_tests)
+
     add_executable(external_preview_tests
         tests/external_preview_test.cpp
         src/models/file_type_registry.cpp
@@ -381,6 +395,15 @@ if(BUILD_TESTING)
         add_test(NAME files_app_xfiles COMMAND files_app_input_tests xfiles)
         add_test(NAME files_app_sdlqueue COMMAND files_app_input_tests sdlqueue)
         add_test(NAME files_app_info COMMAND files_app_input_tests info)
+        add_test(NAME files_app_chooser_single COMMAND files_app_input_tests chooser_single)
+        add_test(NAME files_app_chooser_always COMMAND files_app_input_tests chooser_always)
+        add_test(NAME files_app_default_builtin COMMAND files_app_input_tests default_builtin)
+        add_test(NAME files_app_tabmenu COMMAND files_app_input_tests tabmenu)
+        add_test(NAME files_app_stale_default COMMAND files_app_input_tests stale_default)
+        add_test(NAME files_app_save_fail COMMAND files_app_input_tests save_fail)
+        add_test(NAME files_app_chooser_builtin COMMAND files_app_input_tests chooser_builtin)
+        add_test(NAME files_app_clear_fail COMMAND files_app_input_tests clear_fail)
+        add_test(NAME files_app_chooser_scroll COMMAND files_app_input_tests chooser_scroll)
         if(UNIX AND NOT APPLE)
             add_test(NAME files_app_esccross COMMAND files_app_input_tests esccross)
             add_test(NAME files_app_longesc COMMAND files_app_input_tests longesc)

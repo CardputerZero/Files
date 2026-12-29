@@ -1,5 +1,6 @@
 #pragma once
 
+#include "preview/external/external_handler.hpp"
 #include "preview/preview_support.hpp"
 
 namespace files {
@@ -13,5 +14,9 @@ namespace files {
 // the last argument if none is present), stops drawing until that app exits
 // and ignores the keyboard meanwhile.
 std::unique_ptr<PreviewSupport> createExternalPreviewSupport();
+
+// Creates the external preview page for a specific handler (for an explicit
+// choice instead of the first sorted handler).
+std::unique_ptr<PreviewPage> createExternalPreviewPage(const FileEntry& file, ExternalHandler handler);
 
 }  // namespace files

@@ -98,6 +98,20 @@ std::unique_ptr<PreviewPage> PreviewRegistry::open(const FileEntry& file) const
     return nullptr;
 }
 
+std::unique_ptr<PreviewPage> PreviewRegistry::openBuiltin(const FileEntry& file) const
+{
+    if (!isRegularPreviewFile(file)) {
+        return nullptr;
+    }
+
+    for (const auto& support : _supports) {
+        if (support && std::strcmp(support->id(), "external") != 0 && support->supports(file)) {
+            return support->open(file);
+        }
+    }
+    return nullptr;
+}
+
 std::unique_ptr<PreviewPage> PreviewRegistry::openWithSupport(const FileEntry& file, const char* supportId) const
 {
     if (!supportId) {

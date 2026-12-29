@@ -127,18 +127,19 @@ std::string externalApplicationsDir()
     return "/usr/share/APPLaunch/applications";
 }
 
-bool findExternalHandler(const std::string& extension, ExternalHandler& out)
+std::vector<ExternalHandler> findExternalHandlers(const std::string& extension)
 {
+    std::vector<ExternalHandler> handlers;
 #if defined(__unix__) || defined(__APPLE__)
     if (extension.empty()) {
-        return false;
+        return handlers;
     }
     const std::string ext  = normalizedExtension(extension);
     const std::string dir  = externalApplicationsDir();
     const std::string root = parentDir(dir);
     DIR* d                 = ::opendir(dir.c_str());
     if (!d) {
-        return false;
+        return handlers;
     }
     std::vector<std::string> names;
     while (dirent* entry = ::readdir(d)) {
@@ -155,15 +156,23 @@ bool findExternalHandler(const std::string& extension, ExternalHandler& out)
             continue;
         }
         if (std::find(handler.extensions.begin(), handler.extensions.end(), ext) != handler.extensions.end()) {
-            out = std::move(handler);
-            return true;
+            handlers.push_back(std::move(handler));
         }
     }
 #else
     (void)extension;
-    (void)out;
 #endif
-    return false;
+    return handlers;
+}
+
+bool findExternalHandler(const std::string& extension, ExternalHandler& out)
+{
+    std::vector<ExternalHandler> handlers = findExternalHandlers(extension);
+    if (handlers.empty()) {
+        return false;
+    }
+    out = std::move(handlers.front());
+    return true;
 }
 
 std::vector<std::string> buildExternalArgv(const ExternalHandler& handler, const std::string& filePath)

@@ -1,18 +1,23 @@
 #pragma once
 
 #include "models/files_model.hpp"
+#include "preview/external/external_handler.hpp"
 #include "view_models/view_model.hpp"
 #include <tools/observable/single_observable.hpp>
+#include <string>
+#include <vector>
 
 namespace files {
 
 enum class BrowserAction {
     Open,
+    OpenWith,
+    ForgetDefault,
+    Info,
     Copy,
     Cut,
     Paste,
     Rename,
-    Info,
     Delete,
 };
 
@@ -80,6 +85,11 @@ public:
         return _pending_rename_name;
     }
 
+    smooth_ui_toolkit::SingleObservable<PendingOpenWith>& pendingOpenWith()
+    {
+        return _pending_open_with;
+    }
+
     smooth_ui_toolkit::SingleObservable<uint32_t>& magic()
     {
         return _magic;
@@ -93,6 +103,7 @@ public:
     int actionCount() const;
     BrowserAction actionAt(int index) const;
     void openSelected();
+    void openWithSelected();
     void copySelectedToCurrentDirectory();
     void copySelected();
     void cutSelected();
@@ -117,12 +128,25 @@ private:
     smooth_ui_toolkit::SingleObservable<PendingDeleteFile> _pending_delete{PendingDeleteFile{}};
     smooth_ui_toolkit::SingleObservable<PendingRenameFile> _pending_rename{PendingRenameFile{}};
     smooth_ui_toolkit::SingleObservable<std::string> _pending_rename_name{""};
+    smooth_ui_toolkit::SingleObservable<PendingOpenWith> _pending_open_with{PendingOpenWith{}};
+    std::vector<BrowserAction> _action_list;
+    std::vector<ExternalHandler> _open_with_handlers;
     PendingCopyFile _pending_copy;
     smooth_ui_toolkit::SingleObservable<uint32_t> _magic{0};
     int _held_selection_direction  = 0;
     uint32_t _next_selection_at_ms = 0;
     uint32_t _magic_count          = 0;
 
+    void buildActionList();
+    void openFileWithRules(const FileEntry& file);
+    void openBuiltinPage(const FileEntry& file);
+    void openExternalPage(const FileEntry& file, const ExternalHandler& handler);
+    void showOpenWith(const FileEntry& file, std::vector<ExternalHandler> handlers);
+    void forgetDefaultSelected();
+    void cancelOpenWith();
+    void confirmOpenWith(bool always);
+    void selectPreviousOpenWith();
+    void selectNextOpenWith();
     void selectPreviousAction();
     void selectNextAction();
     void activateSelectedAction();

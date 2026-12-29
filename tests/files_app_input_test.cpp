@@ -151,6 +151,7 @@ struct Fixture {
     fs::path bin;
     fs::path files;
     fs::path log;
+    fs::path config;
 
     Fixture(const std::string& name)
     {
@@ -160,19 +161,22 @@ struct Fixture {
         fs::create_directories(raw / "applications");
         fs::create_directories(raw / "bin");
         fs::create_directories(raw / "files");
-        root  = fs::weakly_canonical(raw);
-        apps  = root / "applications";
-        bin   = root / "bin";
-        files = root / "files";
-        log   = root / "handler.log";
+        root   = fs::weakly_canonical(raw);
+        apps   = root / "applications";
+        bin    = root / "bin";
+        files  = root / "files";
+        log    = root / "handler.log";
+        config = root / "open-with.conf";
         writeFile(bin / "handler", kHandler, true);
         setenv("FILES_APPLICATIONS_DIR", apps.c_str(), 1);
+        setenv("FILES_OPEN_WITH_CONFIG", config.c_str(), 1);
         setenv("TEST_LOG", log.c_str(), 1);
         setenv("TEST_SLEEP", "0.15", 1);
     }
 
     ~Fixture()
     {
+        unsetenv("FILES_OPEN_WITH_CONFIG");
         fs::remove_all(root);
     }
 
@@ -185,6 +189,11 @@ struct Fixture {
     {
         writeFile(files / relative, content);
     }
+
+    void writeDefault(const std::string& extension, const std::string& value)
+    {
+        writeFile(config, extension + "=" + value + "\n");
+    }
 };
 
 std::string testDesktop(const std::string& extension)
@@ -194,9 +203,16 @@ std::string testDesktop(const std::string& extension)
            extension + ";\n";
 }
 
+std::string taggedDesktop(const std::string& name, const std::string& tag, const std::string& extension)
+{
+    return "[Desktop Entry]\nName=" + name + "\nExec=bin/handler --app=" + tag +
+           " %f\nTerminal=false\nType=Application\nX-Files-Extensions=" + extension + ";\n";
+}
+
 void runCapture(Fixture& fixture)
 {
     fixture.writeDesktop("pr6.desktop", testDesktop(".pr6test"));
+    fixture.writeDefault(".pr6test", "pr6.desktop");
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.35", 1);
 
@@ -249,6 +265,7 @@ void runCapture(Fixture& fixture)
 void runXFiles(Fixture& fixture)
 {
     fixture.writeDesktop("text.desktop", testDesktop(".txt"));
+    fixture.writeDefault(".txt", "text.desktop");
     fixture.writeTestFile("note.txt", "hello");
     setenv("TEST_SLEEP", "0.1", 1);
 
@@ -266,6 +283,7 @@ void runXFiles(Fixture& fixture)
 void runEscCross(Fixture& fixture)
 {
     fixture.writeDesktop("pr6.desktop", testDesktop(".pr6test"));
+    fixture.writeDefault(".pr6test", "pr6.desktop");
     fixture.writeTestFile("sub/doc.pr6test");
     setenv("TEST_SLEEP", "0.1", 1);
 
@@ -298,6 +316,7 @@ void runEscCross(Fixture& fixture)
 void runSdlQueue(Fixture& fixture)
 {
     fixture.writeDesktop("pr6.desktop", testDesktop(".pr6test"));
+    fixture.writeDefault(".pr6test", "pr6.desktop");
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.3", 1);
 
@@ -412,6 +431,16 @@ void runInfo(Fixture& fixture)
     app.start();
     pump(app, 80);
     const int index = app._browser_vm.selectedIndex().get();
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._browser_vm.actionMenuOpen().get(), "action menu opens for unclaimed file");
+    for (int i = 0; i < app._browser_vm.actionCount(); ++i) {
+        require(app._browser_vm.actionAt(i) != BrowserAction::OpenWith, "no Open with without handlers");
+        require(app._browser_vm.actionAt(i) != BrowserAction::ForgetDefault, "no Forget default without default");
+    }
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+    require(!app._browser_vm.actionMenuOpen().get(), "Esc closes action menu");
     tap(app, LV_KEY_ENTER);
     pump(app, 50);
     require(app._router.page() == PageId::Preview, "unclaimed pdf opens a preview");
@@ -424,6 +453,379 @@ void runInfo(Fixture& fixture)
     pump(app, 40);
     require(app._router.page() == PageId::Browser, "Esc returns from Info preview");
     require(app._browser_vm.selectedIndex().get() == index, "selection preserved after Info preview");
+}
+
+void runChooserSingle(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop",
+                         "[Desktop Entry]\nName=Only App\nExec=bin/handler %f\nTerminal=false\nType=Application\n"
+                         "X-Files-Extensions=.pr6test;\n");
+    fixture.writeTestFile("doc.pr6test");
+    setenv("TEST_SLEEP", "0.15", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    require(app._router.page() == PageId::Browser, "starts on browser");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._router.page() == PageId::Browser, "single handler asks instead of opening directly");
+    PendingOpenWith state = app._browser_vm.pendingOpenWith().get();
+    require(state.active, "open with chooser active");
+    require(state.labels.size() == 2 && state.labels[0] == "Only App" && state.labels[1] == "Built-in preview",
+            "single app chooser labels");
+    require(state.selected_index == 0, "first app highlighted");
+    require(screenLabelContains(lv_screen_active(), "Open with .pr6test"), "chooser title rendered");
+    require(screenLabelContains(lv_screen_active(), "Only App"), "app label rendered");
+    require(screenLabelContains(lv_screen_active(), "Built-in preview"), "builtin label rendered");
+    require(screenLabelContains(lv_screen_active(), "Enter: Just once"), "just once hint rendered");
+    require(screenLabelContains(lv_screen_active(), "Tab: Always"), "always hint rendered");
+    require(screenLabelContains(lv_screen_active(), "Esc: Cancel"), "cancel hint rendered");
+
+    tap(app, LV_KEY_UP);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 1, "Up wraps to last row");
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 0, "Down moves back to first row");
+    tap(app, LV_KEY_RIGHT);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().active &&
+                app._browser_vm.pendingOpenWith().get().selected_index == 0,
+            "unhandled key in chooser is ignored");
+
+    tap(app, LV_KEY_ESC);
+    pump(app, 30);
+    require(!app._browser_vm.pendingOpenWith().get().active, "Esc closes chooser");
+    require(app._router.page() == PageId::Browser && !fs::exists(fixture.log), "Esc does not open handler");
+    require(!fs::exists(fixture.config), "Esc does not create default config");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser opens again without default");
+    tap(app, LV_KEY_ENTER);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "Just once opens chosen app");
+    require(app._current_vm && app._current_vm->capturesInput(), "external preview active");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "handler started");
+    require(readFile(fixture.log).find("arg=" + (fixture.files / "doc.pr6test").string()) != std::string::npos,
+            "handler receives file path");
+    require(!fs::exists(fixture.config), "Just once does not save default");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after handler exits");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "without default asks again");
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+}
+
+void runChooserAlways(Fixture& fixture)
+{
+    fixture.writeDesktop("a.desktop", taggedDesktop("Alpha", "alpha", ".pr6test"));
+    fixture.writeDesktop("b.desktop", taggedDesktop("Beta", "beta", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    PendingOpenWith state = app._browser_vm.pendingOpenWith().get();
+    require(state.active && state.labels.size() == 3, "multiple app chooser has all apps and builtin");
+    require(state.labels[0] == "Alpha" && state.labels[1] == "Beta" && state.labels[2] == "Built-in preview",
+            "apps sorted by desktop filename before builtin");
+    require(state.selected_index == 0, "first app highlighted without default");
+
+    tap(app, LV_KEY_DOWN);
+    pump(app, 20);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 1, "Down selects second app");
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "Always opens selected app");
+    require(readFile(fixture.config) == ".pr6test=b.desktop\n", "Always saves selected desktop entry as default");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "beta handler started");
+    require(readFile(fixture.log).find("arg=--app=beta") != std::string::npos, "selected beta handler ran");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after beta exits");
+
+    fs::remove(fixture.log);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.pendingOpenWith().get().active, "saved default skips chooser");
+    require(app._router.page() == PageId::Preview, "saved default opens app directly");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "default handler started");
+    require(readFile(fixture.log).find("arg=--app=beta") != std::string::npos, "saved default opens beta");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after default exits");
+}
+
+void runDefaultBuiltin(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
+    fixture.writeTestFile("note.pr6test", "plain text");
+    fixture.writeDefault(".pr6test", "builtin");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.pendingOpenWith().get().active, "builtin default skips chooser");
+    require(app._router.page() == PageId::Preview, "builtin default opens built-in preview");
+    require(app._current_vm && !app._current_vm->capturesInput() && !app._current_vm->suspendsHostRendering(),
+            "builtin preview is not external capture");
+    require(!fs::exists(fixture.log), "external handler not launched for builtin default");
+    require(app._model.preview().page().get() != nullptr, "builtin preview page exists");
+    tap(app, LV_KEY_ESC);
+    pump(app, 30);
+    require(app._router.page() == PageId::Browser, "Esc returns from builtin preview");
+}
+
+void runTabMenu(Fixture& fixture)
+{
+    fixture.writeDesktop("a.desktop", taggedDesktop("Alpha", "alpha", ".pr6test"));
+    fixture.writeDesktop("b.desktop", taggedDesktop("Beta", "beta", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    fixture.writeDefault(".pr6test", "a.desktop");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._browser_vm.actionMenuOpen().get(), "Tab opens action menu");
+    bool has_open_with = false;
+    bool has_forget = false;
+    for (int i = 0; i < app._browser_vm.actionCount(); ++i) {
+        const BrowserAction action = app._browser_vm.actionAt(i);
+        has_open_with              = has_open_with || action == BrowserAction::OpenWith;
+        has_forget                 = has_forget || action == BrowserAction::ForgetDefault;
+    }
+    require(has_open_with && has_forget, "action menu has Open with and Forget default");
+    require(screenLabelContains(lv_screen_active(), "Open with"), "Open with label visible");
+    require(screenLabelContains(lv_screen_active(), "Forget default"), "Forget default label visible");
+
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.actionMenuOpen().get(), "action menu closes after Open with");
+    PendingOpenWith state = app._browser_vm.pendingOpenWith().get();
+    require(state.active && state.selected_index == 0, "chooser starts on saved default");
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "Always from Open with opens selected app");
+    require(readFile(fixture.config) == ".pr6test=b.desktop\n", "Always changes default to beta");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "beta handler started");
+    require(readFile(fixture.log).find("arg=--app=beta") != std::string::npos, "beta opened from Open with");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns to browser");
+
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.actionMenuOpen().get(), "action menu closes after Forget default");
+    require(readFile(fixture.config).find(".pr6test") == std::string::npos, "Forget default clears saved entry");
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "after Forget default asks again");
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+}
+
+void runStaleDefault(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    fixture.writeDefault(".pr6test", "gone.desktop");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    PendingOpenWith state = app._browser_vm.pendingOpenWith().get();
+    require(state.active, "stale default is ignored and asks even with one app");
+    require(state.labels.size() == 2 && state.labels[0] == "Only App", "stale default falls back to chooser");
+    require(state.selected_index == 0, "no valid default highlights first app");
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+}
+
+void runSaveFail(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    setenv("FILES_OPEN_WITH_CONFIG", fixture.root.c_str(), 1);
+    setenv("TEST_SLEEP", "0.3", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser opens before failed save");
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "chosen app still opens when saving default fails");
+    require(app._browser_vm.status().get() == "Could not save default", "save failure reports status");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "handler started after save failure");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after handler exits");
+}
+
+void runChooserBuiltin(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
+    fixture.writeTestFile("note.pr6test", "plain text");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser opens before builtin selection");
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 1, "Built-in preview highlighted");
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(readFile(fixture.config) == ".pr6test=builtin\n", "Always saves builtin as default");
+    require(app._router.page() == PageId::Preview && app._current_vm && !app._current_vm->capturesInput(),
+            "Always on builtin opens builtin preview");
+    require(!fs::exists(fixture.log), "external handler not started for builtin choice");
+    tap(app, LV_KEY_ESC);
+    pump(app, 30);
+    require(app._router.page() == PageId::Browser, "Esc returns from builtin preview");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.pendingOpenWith().get().active, "saved builtin default skips chooser");
+    require(app._router.page() == PageId::Preview && app._current_vm && !app._current_vm->capturesInput(),
+            "saved builtin default opens builtin preview");
+    tap(app, LV_KEY_ESC);
+    pump(app, 30);
+    require(app._router.page() == PageId::Browser, "returns to browser after builtin preview");
+
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._browser_vm.actionMenuOpen().get(), "action menu opens with builtin default");
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    PendingOpenWith state = app._browser_vm.pendingOpenWith().get();
+    require(state.active && state.selected_index == 1 && state.labels.size() == 2 &&
+                state.labels[0] == "Only App" && state.labels[1] == "Built-in preview",
+            "Open with highlights saved builtin default");
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+    require(!app._browser_vm.pendingOpenWith().get().active, "Esc closes Open with chooser");
+
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.actionMenuOpen().get(), "Forget default closes action menu");
+    require(readFile(fixture.config).find(".pr6test") == std::string::npos, "Forget default clears builtin default");
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().active, "after Forget default asks again");
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+}
+
+void runClearFail(Fixture& fixture)
+{
+    fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    fixture.writeDefault(".pr6test", "only.desktop");
+    fs::create_directories(fixture.config.string() + ".tmp");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_NEXT);
+    pump(app, 20);
+    require(app._browser_vm.actionMenuOpen().get(), "action menu opens with default");
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_DOWN);
+    pump(app, 10);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.actionMenuOpen().get(), "action menu closes after Forget default attempt");
+    require(app._browser_vm.status().get() == "Could not clear default", "clear failure reports status");
+    require(readFile(fixture.config).find(".pr6test=only.desktop") != std::string::npos,
+            "clear failure keeps saved default");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(!app._browser_vm.pendingOpenWith().get().active, "saved default still opens directly");
+    require(app._router.page() == PageId::Preview, "default still opens its app");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "default handler started");
+    require(readFile(fixture.log).find("arg=--app=alpha") != std::string::npos, "default alpha handler ran");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after handler exits");
+}
+
+void runChooserScroll(Fixture& fixture)
+{
+    fixture.writeDesktop("a.desktop", taggedDesktop("App A", "a", ".pr6test"));
+    fixture.writeDesktop("b.desktop", taggedDesktop("App B", "b", ".pr6test"));
+    fixture.writeDesktop("c.desktop", taggedDesktop("App C", "c", ".pr6test"));
+    fixture.writeDesktop("d.desktop", taggedDesktop("App D", "d", ".pr6test"));
+    fixture.writeDesktop("e.desktop", taggedDesktop("App E", "e", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    FilesApp app(FilesConfig{fixture.files.string()});
+    app.start();
+    pump(app, 80);
+    tap(app, LV_KEY_ENTER);
+    pump(app, 30);
+    require(app._browser_vm.pendingOpenWith().get().labels.size() == 6, "five apps and builtin listed");
+    app._browser_vm.onKeyState(files_key::Down, true);
+    app._browser_vm.tick(1000);
+    app._browser_vm.tick(1320);
+    app._browser_vm.onKeyState(files_key::Down, false);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 1, "held Down repeats in chooser");
+    app._browser_vm.onKeyState(files_key::Up, true);
+    app._browser_vm.tick(2000);
+    app._browser_vm.tick(2320);
+    app._browser_vm.onKeyState(files_key::Up, false);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 0, "held Up repeats in chooser");
+    for (int i = 0; i < 4; ++i) {
+        tap(app, LV_KEY_DOWN);
+        pump(app, 10);
+    }
+    pump(app, 20);
+    require(app._browser_vm.pendingOpenWith().get().selected_index == 4, "fifth app selected");
+    require(screenLabelContains(lv_screen_active(), "App C"), "scrolled window shows App C");
+    require(screenLabelContains(lv_screen_active(), "App E"), "scrolled window shows App E");
+    require(screenLabelContains(lv_screen_active(), "Built-in preview"), "scrolled window keeps builtin row");
+    require(!screenLabelContains(lv_screen_active(), "App A"), "scrolled window hides top row");
+    tap(app, LV_KEY_ENTER);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "Just once opens fifth app");
+    require(!fs::exists(fixture.config), "Just once still does not save default");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "fifth handler started");
+    require(readFile(fixture.log).find("arg=--app=e") != std::string::npos, "fifth app handler ran");
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after handler exits");
 }
 
 void runLongEsc(Fixture& fixture)
@@ -461,7 +863,10 @@ extern "C" const Uint8* __wrap_SDL_GetKeyboardState(int* numkeys)
 
 int main(int argc, char** argv)
 {
-    require(argc >= 2, "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue|info|longesc>");
+    require(argc >= 2,
+            "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue|info|longesc|chooser_single|"
+            "chooser_always|default_builtin|tabmenu|stale_default|save_fail|chooser_builtin|clear_fail|"
+            "chooser_scroll>");
     const std::string mode = argv[1];
     initLvgl();
 #if LV_USE_SDL
@@ -481,6 +886,24 @@ int main(int argc, char** argv)
         runInfo(fixture);
     } else if (mode == "longesc") {
         runLongEsc(fixture);
+    } else if (mode == "chooser_single") {
+        runChooserSingle(fixture);
+    } else if (mode == "chooser_always") {
+        runChooserAlways(fixture);
+    } else if (mode == "default_builtin") {
+        runDefaultBuiltin(fixture);
+    } else if (mode == "tabmenu") {
+        runTabMenu(fixture);
+    } else if (mode == "stale_default") {
+        runStaleDefault(fixture);
+    } else if (mode == "save_fail") {
+        runSaveFail(fixture);
+    } else if (mode == "chooser_builtin") {
+        runChooserBuiltin(fixture);
+    } else if (mode == "clear_fail") {
+        runClearFail(fixture);
+    } else if (mode == "chooser_scroll") {
+        runChooserScroll(fixture);
     } else {
         require(false, "unknown mode " + mode);
     }

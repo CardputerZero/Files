@@ -114,6 +114,7 @@ Key controls:
 
 - Browser page: Up/Down select, PgUp/PgDn page, Enter open, Tab action menu, Esc back
 - Action menu: Up/Down select, Enter confirm, Esc/Left/Tab close
+- Open with: Up/Down select, Enter open once (`Just once`), Tab open and remember (`Always`), Esc/Left cancel
 - Text preview: Up/Down scroll, PgUp/PgDn page, Esc or Left back
 - Help: `Fn+H` on CardputerZero (`H` on desktop) opens the text help page; Esc or `Fn+H` closes it
 - Image preview: arrows pan, `4` fullscreen, `5` zoom out, `7` zoom in, `8` rotate left, Esc back
@@ -149,13 +150,33 @@ MimeType=application/pdf;
   against that folder (it is not searched on `PATH`; `..` and symlinks are not
   restricted), and shell metacharacters are passed literally because no shell
   is used. An entry without a `Name` uses its program path as the app name in
-  log messages.
+  chooser lists and log messages.
 - Entries with `Hidden=true`/`Hidden=1`, `NoDisplay=true`, `Terminal=true`,
   a `Type` other than `Application`, no claimed extensions, an unusable
   `Exec`, a program that is not a regular executable file, or a `Name` over
   128 bytes / `Exec` over 512 bytes (or control/NUL characters) are skipped.
-  When several entries claim the same extension, the first by `.desktop`
-  filename is used.
+  When several entries claim the same extension, all usable entries are
+  listed in `.desktop` filename order.
+- Opening a file whose extension has usable handlers with no saved default
+  shows an `Open with` chooser even if there is only one handler. The chooser
+  lists every usable handler (in `.desktop` filename order) and
+  `Built-in preview` last. `Enter` opens the highlighted choice once
+  (`Just once`) without saving a default; `Tab` opens it and saves it as the
+  default for that extension (`Always`); `Esc` or Left cancels. When no
+  handler claims the extension, or a saved default is the built-in preview,
+  Files opens the built-in preview directly; a saved app default opens that
+  app directly. A saved default whose `.desktop` entry has disappeared or no
+  longer claims the extension is ignored and treated as no default.
+- Defaults are stored per extension in
+  `$XDG_CONFIG_HOME/cardputer-files/open-with.conf` (or
+  `$HOME/.config/cardputer-files/open-with.conf` when `XDG_CONFIG_HOME` is
+  unset): one `.ext=desktop-filename` or `.ext=builtin` per line. The file is
+  read when Files starts and rewritten when a default changes; malformed
+  lines are ignored. `FILES_OPEN_WITH_CONFIG` overrides the path for testing.
+- The browser action menu (`Tab`) adds `Open with` for files with usable
+  handlers and `Forget default` when the extension has a saved default.
+  `Forget default` removes the saved default so the next open asks again.
+  The chooser is also reachable from `Open with` even when one app exists.
 - Files stops drawing and ignores the keyboard until the app exits, then
   returns to the file list. The app inherits Files's environment and sees
   `FILES_OPENED_FROM=1`; an app wrapped in `sudo` on the device may not receive

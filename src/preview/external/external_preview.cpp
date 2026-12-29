@@ -235,4 +235,12 @@ std::unique_ptr<PreviewSupport> createExternalPreviewSupport()
     return std::make_unique<ExternalPreviewSupport>();
 }
 
+std::unique_ptr<PreviewPage> createExternalPreviewPage(const FileEntry& file, ExternalHandler handler)
+{
+    if (!isRegularPreviewFile(file)) {
+        return nullptr;
+    }
+    return std::make_unique<ExternalPreviewPage>(file, std::move(handler));
+}
+
 }  // namespace files

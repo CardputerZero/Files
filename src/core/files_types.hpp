@@ -85,6 +85,14 @@ struct PendingRenameFile {
     std::string name;
 };
 
+struct PendingOpenWith {
+    bool active = false;
+    FileEntry file;
+    std::string extension;
+    std::vector<std::string> labels;
+    int selected_index = 0;
+};
+
 const char* pageIdName(PageId page);
 const char* fileKindName(FileKind kind);
 const char* fileOperationStatusName(FileOperationStatus status);

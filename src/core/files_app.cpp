@@ -577,7 +577,7 @@ void FilesApp::releaseEscPress()
 bool FilesApp::browserEscapeHandledByView()
 {
     return _browser_vm.actionMenuOpen().get() || _browser_vm.pendingDelete().get().active ||
-           _browser_vm.pendingRename().get().active;
+           _browser_vm.pendingRename().get().active || _browser_vm.pendingOpenWith().get().active;
 }
 
 ViewModel* FilesApp::viewModelFor(PageId page)

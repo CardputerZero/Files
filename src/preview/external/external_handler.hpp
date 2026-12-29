@@ -24,6 +24,10 @@ std::string externalApplicationsDir();
 // trailing slashes.
 std::string normalizeApplicationDir(const std::string& dir);
 
+// Reads the applications directory each call and returns all usable ".desktop"
+// entries (sorted by filename) that claim the file extension.
+std::vector<ExternalHandler> findExternalHandlers(const std::string& extension);
+
 // Reads the applications directory each call and returns the first usable
 // ".desktop" entry (sorted by filename) that claims the file extension.
 bool findExternalHandler(const std::string& extension, ExternalHandler& out);

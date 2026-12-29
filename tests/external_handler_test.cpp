@@ -160,6 +160,26 @@ int main()
     }
 
     {
+        Fixture f("all-handlers");
+        f.writeDesktop("a_first.desktop", pdfDesktop());
+        f.writeDesktop("bad_hidden.desktop",
+                       "[Desktop Entry]\nName=Hidden\nHidden=true\nExec=bin/tool\nMimeType=application/pdf;\n");
+        f.writeDesktop("b_second.desktop",
+                       "[Desktop Entry]\nName=Second\nExec=bin/tool\nX-Files-Extensions=.PDF;.pdf;\n");
+        f.writeDesktop("c_other.desktop",
+                       "[Desktop Entry]\nName=Other\nExec=bin/tool\nX-Files-Extensions=.txt;\n");
+
+        const std::vector<files::ExternalHandler> all = files::findExternalHandlers("PDF");
+        require(all.size() == 2, "findExternalHandlers returns all matching usable entries");
+        require(all[0].name == "PDF Viewer" && all[1].name == "Second",
+                "findExternalHandlers sorts by .desktop filename and skips unusable entries");
+        require(fs::path(all[0].desktopFile).filename() == "a_first.desktop", "first desktop file recorded");
+        require(fs::path(all[1].desktopFile).filename() == "b_second.desktop", "second desktop file recorded");
+        require(files::findExternalHandlers("").empty(), "empty extension has no handlers");
+        require(files::findExternalHandlers(".doc").empty(), "unclaimed extension has no handlers");
+    }
+
+    {
         Fixture f("trailing");
         f.writeDesktop("viewer.desktop", pdfDesktop());
         const std::string with_slash = f.apps.string() + "/";
