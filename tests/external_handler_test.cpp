@@ -198,6 +198,12 @@ int main()
         require(files::normalizeApplicationDir((f.root / "missing").string() + "/..") == f.root.string(),
                 "dot-dot through a missing directory normalized");
         require(files::normalizeApplicationDir("/") == "/", "root directory preserved");
+        const fs::path old_cwd = fs::current_path();
+        fs::current_path(f.root.parent_path());
+        require(files::normalizeApplicationDir("files-no-such-dir/applications/") ==
+                    (f.root.parent_path() / "files-no-such-dir" / "applications").string(),
+                "relative missing directory normalized to an absolute path");
+        fs::current_path(old_cwd);
         unsetenv("FILES_APPLICATIONS_DIR");
         require(files::externalApplicationsDir() == "/usr/share/APPLaunch/applications",
                 "default applications dir when env is unset");

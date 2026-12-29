@@ -20,7 +20,8 @@ struct ExternalHandler {
 // otherwise /usr/share/APPLaunch/applications.
 std::string externalApplicationsDir();
 
-// Makes an applications directory absolute and removes trailing slashes.
+// Makes an applications directory absolute (when resolvable) and removes
+// trailing slashes.
 std::string normalizeApplicationDir(const std::string& dir);
 
 // Reads the applications directory each call and returns the first usable

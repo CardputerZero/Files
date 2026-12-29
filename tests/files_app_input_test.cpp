@@ -353,6 +353,14 @@ void runSdlQueue(Fixture& fixture)
     mouse_button.button.button = SDL_BUTTON_LEFT;
     require(SDL_PushEvent(&mouse_motion) == 1, "mouse motion queued");
     require(SDL_PushEvent(&mouse_button) == 1, "mouse button queued");
+    SDL_Event window_event{};
+    window_event.type              = SDL_WINDOWEVENT;
+    window_event.window.event      = SDL_WINDOWEVENT_FOCUS_GAINED;
+    window_event.window.windowID   = 1;
+    SDL_Event quit_event{};
+    quit_event.type = SDL_QUIT;
+    require(SDL_PushEvent(&window_event) == 1, "window event queued");
+    require(SDL_PushEvent(&quit_event) == 1, "quit event queued");
     require(app._sdl_page_keys.empty(), "page keys not recorded while captured");
     require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0,
             "queued key events visible before tick");
@@ -364,15 +372,42 @@ void runSdlQueue(Fixture& fixture)
             "key events queued while captured are discarded");
     require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_MOUSEMOTION, SDL_MOUSEWHEEL) == 0,
             "mouse events queued while captured are discarded");
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_WINDOWEVENT, SDL_WINDOWEVENT) == 1,
+            "window event is preserved while captured");
+    require(SDL_PeepEvents(peeked, 8, SDL_PEEKEVENT, SDL_QUIT, SDL_QUIT) == 1,
+            "quit event is preserved while captured");
+    SDL_Event drained[8]{};
+    SDL_PeepEvents(drained, 8, SDL_GETEVENT, SDL_WINDOWEVENT, SDL_WINDOWEVENT);
+    SDL_PeepEvents(drained, 8, SDL_GETEVENT, SDL_QUIT, SDL_QUIT);
     require(app._sdl_page_keys.empty(), "page-key queue cleared while captured");
 
     require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }), "returns after child exits");
     require(app._browser_vm.selectedIndex().get() == index, "stale SDL events did not move selection");
 }
 
+bool screenLabelContains(lv_obj_t* root, const std::string& needle)
+{
+    if (!root) {
+        return false;
+    }
+    if (lv_obj_check_type(root, &lv_label_class)) {
+        const char* text = lv_label_get_text(root);
+        if (text && std::string(text).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    const uint32_t count = lv_obj_get_child_count(root);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (screenLabelContains(lv_obj_get_child(root, static_cast<int32_t>(i)), needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void runInfo(Fixture& fixture)
 {
-    fixture.writeTestFile("doc.pdf");
+    fixture.writeTestFile("doc.pdf", std::string("%PDF-1.4\n\0\1\2", 13));
     FilesApp app(FilesConfig{fixture.files.string()});
     app.start();
     pump(app, 80);
@@ -382,6 +417,7 @@ void runInfo(Fixture& fixture)
     require(app._router.page() == PageId::Preview, "unclaimed pdf opens a preview");
     PreviewPage* page = app._model.preview().page().get();
     require(page != nullptr && page->title() == "doc.pdf", "unclaimed pdf falls back to the built-in Info page");
+    require(screenLabelContains(lv_screen_active(), "Kind:"), "Info metadata is displayed for the unclaimed pdf");
     require(!page->capturesInput() && !page->suspendsHostRendering(), "built-in Info page does not capture input");
     require(app._browser_vm.status().get() != "No preview available", "no preview error for unclaimed pdf");
     tap(app, LV_KEY_ESC);
@@ -401,9 +437,9 @@ void runLongEsc(Fixture& fixture)
     g_esc_down = true;
     key(app, LV_KEY_ESC, "", true);
     require(app._esc_exit_armed, "Esc long press armed on root browser");
-    pump(app, 300);
+    pump(app, 550);
     require(!app.quitRequested(), "Esc held under 700ms does not quit");
-    pump(app, 450);
+    pump(app, 200);
     require(app.quitRequested(), "Esc held 700ms quits Files");
     g_esc_down = false;
     key(app, LV_KEY_ESC, "", false);

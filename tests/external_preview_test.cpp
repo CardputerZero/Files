@@ -337,7 +337,7 @@ int main()
         require(stub_page != nullptr && stub_page->title() == "stub", "built-in fallback page still used");
         auto info_page = registry.open(plain_pdf);
         require(info_page != nullptr && info_page->title() == "info", "unclaimed pdf falls back to Info");
-        auto direct_info = registry.openWithSupport(plain_pdf, "info");
+        auto direct_info = registry.openWithSupport(claimed, "info");
         require(direct_info != nullptr && direct_info->title() == "info", "openWithSupport info bypasses external");
 
         std::error_code error;

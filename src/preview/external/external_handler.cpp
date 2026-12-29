@@ -104,7 +104,7 @@ std::string normalizeApplicationDir(const std::string& dir)
     }
     std::error_code error;
     std::filesystem::path normalized = std::filesystem::weakly_canonical(dir, error);
-    if (error) {
+    if (error || normalized.is_relative()) {
         error.clear();
         normalized = std::filesystem::absolute(dir, error);
         if (error) {
