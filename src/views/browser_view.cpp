@@ -68,6 +68,10 @@ constexpr int32_t kDeleteOpenOriginX        = 0;
 constexpr int32_t kDeleteOpenOriginY        = -150;
 constexpr int32_t kDeleteOpenOriginWidth    = 180;
 constexpr int32_t kDeleteOpenOriginHeight   = 120;
+constexpr int32_t kOpenWithVisibleRows      = 4;
+constexpr int32_t kOpenWithRowY             = 24;
+constexpr int32_t kOpenWithHintY            = 131;
+constexpr uint32_t kOpenWithSelectedColor   = 0x474747;
 constexpr int32_t kStatusHudHeight          = 28;
 constexpr int32_t kStatusHudMinWidth        = 96;
 constexpr int32_t kStatusHudMaxWidth        = 300;
@@ -161,6 +165,10 @@ MenuAction menuActionFor(BrowserAction action, const FileEntry* selectedEntry = 
     switch (action) {
         case BrowserAction::Open:
             return {"Open", selectedEntry ? imageForEntry(*selectedEntry) : &image_icon_default};
+        case BrowserAction::OpenWith:
+            return {"Open with", &image_icon_default};
+        case BrowserAction::ForgetDefault:
+            return {"Forget default", &image_icon_reset};
         case BrowserAction::Copy:
             return {"Copy", &image_icon_copy};
         case BrowserAction::Cut:
@@ -1291,6 +1299,153 @@ private:
     }
 };
 
+class BrowserView::OpenWithDialog {
+    class HintButton {
+    public:
+        HintButton(lv_obj_t* parent, int32_t x, int32_t width, const char* text, lv_color_t bg, lv_color_t fg)
+            : box(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(parent)),
+              label(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(box->raw_ptr()))
+        {
+            box->setSize(width, kDeleteButtonHeight);
+            box->setPos(x, kOpenWithHintY);
+            box->setBgColor(bg);
+            box->setBgOpa(LV_OPA_COVER);
+            box->setRadius(kDeleteButtonRadius);
+            box->setBorderWidth(0);
+            box->setShadowWidth(0);
+            box->setPaddingAll(0);
+            box->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
+            box->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+
+            label->setText(text);
+            label->setTextFont(uiMonoFont12());
+            label->setTextColor(fg);
+            label->setTextAlign(LV_TEXT_ALIGN_CENTER);
+            label->setSize(width, lv_font_get_line_height(uiMonoFont12()));
+            label->align(LV_ALIGN_CENTER, 0, 0);
+        }
+
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> box;
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> label;
+    };
+
+public:
+    explicit OpenWithDialog(lv_obj_t* parent)
+        : _panel(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(parent)),
+          _header(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(_panel->raw_ptr())),
+          _title(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(_header->raw_ptr())),
+          _cancel_button(std::make_unique<HintButton>(_panel->raw_ptr(), 4, 86, "Esc: Cancel",
+                                                      lv_color_hex(0x6D6D6D), lv_color_hex(0xF3F3F3))),
+          _just_once_button(std::make_unique<HintButton>(_panel->raw_ptr(), 93, 122, "Enter: Just once",
+                                                         lv_color_hex(0xFED40D), lv_color_hex(0x5E4D00))),
+          _always_button(std::make_unique<HintButton>(_panel->raw_ptr(), 218, 98, "Tab: Always",
+                                                      lv_color_hex(0x6D6D6D), lv_color_hex(0xF3F3F3)))
+    {
+        _panel->setSize(kScreenWidth, kScreenHeight);
+        _panel->setPos(0, 0);
+        _panel->setBgColor(lv_color_hex(0x000000));
+        _panel->setBgOpa(LV_OPA_COVER);
+        _panel->setBorderWidth(0);
+        _panel->setShadowWidth(0);
+        _panel->setRadius(0);
+        _panel->setPaddingAll(0);
+        _panel->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
+        _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+        _panel->addFlag(LV_OBJ_FLAG_HIDDEN);
+
+        _header->setSize(kScreenWidth, kPathBarHeight);
+        _header->setPos(0, 0);
+        _header->setBgColor(lv_color_hex(kPathBarColor));
+        _header->setBgOpa(LV_OPA_COVER);
+        _header->setBorderWidth(0);
+        _header->setShadowWidth(0);
+        _header->setRadius(0);
+        _header->setPaddingAll(0);
+        _header->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+
+        _title->setTextFont(uiFont10());
+        _title->setTextColor(lv_color_hex(0xFFFFFF));
+        _title->setTextAlign(LV_TEXT_ALIGN_LEFT);
+        _title->setLongMode(LV_LABEL_LONG_DOT);
+        _title->setSize(kPathTextWidth, lv_font_get_line_height(uiFont10()));
+        _title->align(LV_ALIGN_LEFT_MID, kPathTextX, 0);
+
+        for (int32_t i = 0; i < kOpenWithVisibleRows; ++i) {
+            _rows.push_back(std::make_unique<Row>(_panel->raw_ptr(), kOpenWithRowY + i * kMenuItemPitch));
+        }
+    }
+
+    void setPending(const PendingOpenWith& pending)
+    {
+        if (!pending.active) {
+            _panel->addFlag(LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+        _panel->removeFlag(LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(_panel->raw_ptr());
+
+        const std::string title =
+            pending.extension.empty() ? std::string("Open with") : ("Open with " + pending.extension);
+        _title->setText(title.c_str());
+
+        const int count = static_cast<int>(pending.labels.size());
+        int top         = 0;
+        if (count > kOpenWithVisibleRows) {
+            top = std::clamp(pending.selected_index - kOpenWithVisibleRows / 2, 0, count - kOpenWithVisibleRows);
+        }
+        for (int i = 0; i < kOpenWithVisibleRows; ++i) {
+            Row& row        = *_rows[static_cast<size_t>(i)];
+            const int index = top + i;
+            if (index >= count) {
+                row.container->addFlag(LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            row.container->removeFlag(LV_OBJ_FLAG_HIDDEN);
+            row.label->setText(pending.labels[static_cast<size_t>(index)].c_str());
+            const bool selected = index == pending.selected_index;
+            row.container->setBgColor(lv_color_hex(selected ? kOpenWithSelectedColor : 0x000000));
+            row.container->setBgOpa(selected ? LV_OPA_COVER : LV_OPA_TRANSP);
+            row.label->setTextColor(lv_color_hex(selected ? kTextColor : kMutedTextColor));
+        }
+    }
+
+private:
+    struct Row {
+        Row(lv_obj_t* parent, int32_t y)
+            : container(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Container>(parent)),
+              label(std::make_unique<smooth_ui_toolkit::lvgl_cpp::Label>(container->raw_ptr()))
+        {
+            container->setSize(kScreenWidth, kMenuItemHeight);
+            container->setPos(0, y);
+            container->setBgColor(lv_color_hex(0x000000));
+            container->setBgOpa(LV_OPA_TRANSP);
+            container->setBorderWidth(0);
+            container->setShadowWidth(0);
+            container->setPaddingAll(0);
+            container->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
+            container->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+
+            label->setTextFont(uiFont14());
+            label->setTextColor(lv_color_hex(kTextColor));
+            label->setLongMode(LV_LABEL_LONG_DOT);
+            label->setTextAlign(LV_TEXT_ALIGN_LEFT);
+            label->setSize(kScreenWidth - 24, lv_font_get_line_height(uiFont14()));
+            label->align(LV_ALIGN_LEFT_MID, 12, 0);
+        }
+
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> container;
+        std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> label;
+    };
+
+    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> _panel;
+    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Container> _header;
+    std::unique_ptr<smooth_ui_toolkit::lvgl_cpp::Label> _title;
+    std::unique_ptr<HintButton> _cancel_button;
+    std::unique_ptr<HintButton> _just_once_button;
+    std::unique_ptr<HintButton> _always_button;
+    std::vector<std::unique_ptr<Row>> _rows;
+};
+
 class BrowserView::PackagePanel {
 public:
     explicit PackagePanel(lv_obj_t* parent)
@@ -1580,6 +1735,7 @@ void BrowserView::onEnter(lv_obj_t* parent)
     _cursor                = std::make_unique<MenuCursor>(_root->raw_ptr());
     _delete_confirm_dialog = std::make_unique<DeleteConfirmDialog>(_root->raw_ptr());
     _rename_confirm_dialog = std::make_unique<RenameConfirmDialog>(_root->raw_ptr(), _vm);
+    _open_with_dialog      = std::make_unique<OpenWithDialog>(_root->raw_ptr());
     _status_hud            = std::make_unique<StatusHud>(_root->raw_ptr());
     _package_panel         = std::make_unique<PackagePanel>(_root->raw_ptr());
     _magic_view            = std::make_unique<MagicView>(_root->raw_ptr());
@@ -1598,6 +1754,7 @@ void BrowserView::onEnter(lv_obj_t* parent)
     _vm.pendingDelete().observe(this, onPendingDeleteChanged);
     _vm.pendingRename().observe(this, onPendingRenameChanged);
     _vm.pendingRenameName().observe(this, onPendingRenameNameChanged);
+    _vm.pendingOpenWith().observe(this, onPendingOpenWithChanged);
     _vm.packageDialog().observe(this, onPackageDialogChanged);
     _vm.packageScroll().observe(this, onPackageScroll);
     _magic_serial_seen = _vm.magic().get();
@@ -1648,6 +1805,7 @@ void BrowserView::destroy()
 {
     _render_ready = false;
     _vm.magic().removeObserver();
+    _vm.pendingOpenWith().removeObserver();
     _vm.packageScroll().removeObserver();
     _vm.packageDialog().removeObserver();
     _vm.pendingRenameName().removeObserver();
@@ -1663,6 +1821,7 @@ void BrowserView::destroy()
     _magic_view.reset();
     _tips_hud.reset();
     _status_hud.reset();
+    _open_with_dialog.reset();
     _package_panel.reset();
     _rename_confirm_dialog.reset();
     _delete_confirm_dialog.reset();
@@ -1790,6 +1949,17 @@ void BrowserView::renderPendingRenameName(const std::string& name)
     }
 }
 
+void BrowserView::renderPendingOpenWith(const PendingOpenWith& pending)
+{
+    if (pending.active) {
+        dismissTipsHud();
+    }
+    if (_open_with_dialog) {
+        _open_with_dialog->setPending(pending);
+    }
+    updateCursorTarget();
+}
+
 void BrowserView::renderMagic(uint32_t magicSerial)
 {
     if (magicSerial == 0 || magicSerial == _magic_serial_seen) {
@@ -1808,7 +1978,8 @@ void BrowserView::updateCursorTarget()
         return;
     }
 
-    if (_vm.pendingDelete().get().active || _vm.pendingRename().get().active || _vm.packageDialogOpen()) {
+    if (_vm.pendingDelete().get().active || _vm.pendingRename().get().active ||
+        _vm.pendingOpenWith().get().active || _vm.packageDialogOpen()) {
         _cursor->setTarget(false, {0, 0});
         return;
     }
@@ -1874,6 +2045,11 @@ void BrowserView::onPendingRenameChanged(void* context, const PendingRenameFile&
 void BrowserView::onPendingRenameNameChanged(void* context, const std::string& name)
 {
     static_cast<BrowserView*>(context)->renderPendingRenameName(name);
+}
+
+void BrowserView::onPendingOpenWithChanged(void* context, const PendingOpenWith& pending)
+{
+    static_cast<BrowserView*>(context)->renderPendingOpenWith(pending);
 }
 
 void BrowserView::onPackageDialogChanged(void* context, const PackageDialog& dialog)

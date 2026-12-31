@@ -61,6 +61,7 @@ private:
     size_t _route_observer_id = 0;
     bool _quit_requested      = false;
     bool _enter_pressed       = false;
+    bool _enter_modal         = false;
     bool _esc_pressed         = false;
     bool _esc_long_consumed   = false;
     bool _esc_exit_armed      = false;
@@ -78,6 +79,8 @@ private:
     std::deque<SdlPageKey> _sdl_page_keys;
     std::mutex _sdl_page_keys_mutex;
     bool _sdl_event_watch_installed = false;
+    bool _input_was_captured        = false;
+    void discardSdlInput();
 #endif
 
     std::array<ViewModel*, 2> _view_models;

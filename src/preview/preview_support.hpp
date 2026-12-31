@@ -40,6 +40,11 @@ public:
     {
         return false;
     }
+    // True while another program owns the keyboard (Files ignores keys then).
+    virtual bool capturesInput() const
+    {
+        return false;
+    }
 };
 
 class PreviewSupport {
@@ -57,6 +62,7 @@ public:
 
     void add(std::unique_ptr<PreviewSupport> support);
     std::unique_ptr<PreviewPage> open(const FileEntry& file) const;
+    std::unique_ptr<PreviewPage> openBuiltin(const FileEntry& file) const;
     std::unique_ptr<PreviewPage> openWithSupport(const FileEntry& file, const char* supportId) const;
 
 private:

@@ -1,6 +1,7 @@
 #include "preview/preview_support.hpp"
 
 #include "preview/audio/audio_preview.hpp"
+#include "preview/external/external_preview.hpp"
 #include "preview/image/image_preview.hpp"
 #include "preview/info/info_preview.hpp"
 #include "preview/text/text_preview.hpp"
@@ -64,6 +65,8 @@ bool isRegularPreviewFile(const FileEntry& file)
 
 PreviewRegistry::PreviewRegistry()
 {
+    // Installed apps that declare a file type come first (see external_preview.hpp).
+    add(createExternalPreviewSupport());
     add(createVideoPreviewSupport());
     add(createImagePreviewSupport());
     add(createAudioPreviewSupport());
@@ -89,6 +92,20 @@ std::unique_ptr<PreviewPage> PreviewRegistry::open(const FileEntry& file) const
 
     for (const auto& support : _supports) {
         if (support && support->supports(file)) {
+            return support->open(file);
+        }
+    }
+    return nullptr;
+}
+
+std::unique_ptr<PreviewPage> PreviewRegistry::openBuiltin(const FileEntry& file) const
+{
+    if (!isRegularPreviewFile(file)) {
+        return nullptr;
+    }
+
+    for (const auto& support : _supports) {
+        if (support && std::strcmp(support->id(), "external") != 0 && support->supports(file)) {
             return support->open(file);
         }
     }
