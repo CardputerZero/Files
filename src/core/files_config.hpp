@@ -6,6 +6,7 @@ namespace files {
 
 struct FilesConfig {
     std::string start_directory;
+    bool explicit_start_directory = false;
 };
 
 FilesConfig defaultFilesConfig();

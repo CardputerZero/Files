@@ -615,9 +615,9 @@ void runTabMenu(Fixture& fixture)
     pump(app, 20);
     require(app._browser_vm.actionMenuOpen().get(), "Tab opens action menu");
     const std::vector<BrowserAction> expected_actions = {
-        BrowserAction::Open,    BrowserAction::OpenWith, BrowserAction::ForgetDefault,
-        BrowserAction::Info,    BrowserAction::Copy,     BrowserAction::Cut,
-        BrowserAction::Rename,  BrowserAction::Delete,
+        BrowserAction::Open,   BrowserAction::OpenWith, BrowserAction::ForgetDefault,
+        BrowserAction::Info,   BrowserAction::Copy,     BrowserAction::Cut,
+        BrowserAction::Rename, BrowserAction::Delete,   BrowserAction::Places,
     };
     require(app._browser_vm.actionCount() == static_cast<int>(expected_actions.size()),
             "action menu has exact number of actions");
@@ -921,8 +921,10 @@ void runChooserRootEsc(Fixture& fixture)
     FilesApp app(FilesConfig{"/"});
     app.start();
     pump(app, 80);
-    require(app._router.page() == PageId::Browser, "root browser opened");
-    require(!app._browser_vm.canGoBack(), "root directory cannot go back");
+    app._model.browser().showPlaces();
+    pump(app, 20);
+    require(app._router.page() == PageId::Browser, "Places browser opened");
+    require(!app._browser_vm.canGoBack(), "Places cannot go back");
 
     FileEntry file;
     file.path      = (fixture.files / "ghost.pr6test").string();
@@ -1057,8 +1059,10 @@ void runLongEsc(Fixture& fixture)
     FilesApp app(FilesConfig{"/"});
     app.start();
     pump(app, 80);
-    require(app._router.page() == PageId::Browser, "root browser opened");
-    require(!app._browser_vm.canGoBack(), "root directory cannot go back");
+    app._model.browser().showPlaces();
+    pump(app, 20);
+    require(app._router.page() == PageId::Browser, "Places browser opened");
+    require(!app._browser_vm.canGoBack(), "Places cannot go back");
     g_esc_down = true;
     key(app, LV_KEY_ESC, "", true);
     require(app._esc_exit_armed, "Esc long press armed on root browser");

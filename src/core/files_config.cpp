@@ -34,7 +34,11 @@ std::string homeDirectory(const char* fallback)
 
 FilesConfig defaultFilesConfig()
 {
-    return FilesConfig{defaultStartDirectory()};
+    const std::string explicit_dir = envOrEmpty("FILES_START_DIR");
+    if (!explicit_dir.empty()) {
+        return FilesConfig{normalizeDirectoryPath(explicit_dir), true};
+    }
+    return FilesConfig{defaultStartDirectory(), false};
 }
 
 std::string defaultStartDirectory()

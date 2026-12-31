@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iomanip>
 #include <iterator>
+#include <sstream>
 
 namespace files {
 namespace {
@@ -113,10 +115,21 @@ std::string compactPath(const std::string& path)
 
 std::string rowText(const FileEntry& entry)
 {
-    if (entry.name.empty()) {
-        return "(unnamed)";
+    std::string text = entry.name.empty() ? "(unnamed)" : entry.name;
+    if (!entry.freeBytes) {
+        return text;
     }
-    return entry.name;
+    double available    = static_cast<double>(*entry.freeBytes);
+    const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    size_t unit         = 0;
+    while (available >= 1024 && unit < 4) {
+        available /= 1024;
+        ++unit;
+    }
+    std::ostringstream label;
+    label << "  |  " << std::fixed << std::setprecision(unit == 0 ? 0 : 1) << available << ' ' << units[unit]
+          << " free";
+    return text + label.str();
 }
 
 const lv_image_dsc_t* imageForEntry(const FileEntry& entry)
@@ -168,6 +181,10 @@ MenuAction menuActionFor(BrowserAction action, const FileEntry* selectedEntry = 
             return {"Info", &image_icon_info};
         case BrowserAction::Delete:
             return {"Delete", &image_icon_delete};
+        case BrowserAction::Places:
+            return {"Places", &image_icon_folder};
+        case BrowserAction::Eject:
+            return {"Eject"};
     }
     return {"Open", &image_icon_default};
 }
@@ -739,9 +756,17 @@ private:
             container->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
             container->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
 
-            icon->setSrc(action.icon);
-            icon->setSize(20, 20);
-            icon->setPos(kIconX, 0);
+            if (action.icon) {
+                icon->setSrc(action.icon);
+                icon->setSize(20, 20);
+                icon->setPos(kIconX, 0);
+            } else {
+                auto* symbol = lv_label_create(container->raw_ptr());
+                lv_label_set_text(symbol, LV_SYMBOL_EJECT);
+                lv_obj_set_style_text_font(symbol, LV_FONT_DEFAULT, 0);
+                lv_obj_set_style_text_color(symbol, lv_color_hex(kTextColor), 0);
+                lv_obj_align(symbol, LV_ALIGN_LEFT_MID, kIconX + 3, 0);
+            }
 
             label->setText(action.text);
             label->setTextFont(uiFont14());
@@ -1421,6 +1446,124 @@ private:
     std::vector<std::unique_ptr<Row>> _rows;
 };
 
+class BrowserView::PackagePanel {
+public:
+    explicit PackagePanel(lv_obj_t* parent)
+    {
+        _panel = lv_obj_create(parent);
+        lv_obj_remove_style_all(_panel);
+        lv_obj_set_size(_panel, 306, 156);
+        lv_obj_center(_panel);
+        lv_obj_set_style_bg_color(_panel, lv_color_hex(0x16232E), 0);
+        lv_obj_set_style_bg_opa(_panel, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(_panel, lv_color_hex(0x52758E), 0);
+        lv_obj_set_style_border_width(_panel, 1, 0);
+        lv_obj_set_style_radius(_panel, 9, 0);
+        lv_obj_remove_flag(_panel, LV_OBJ_FLAG_SCROLLABLE);
+        _title = makeLabel(_panel, 11, 7, 282, lv_color_hex(0xFFFFFF));
+
+        _scroll = lv_obj_create(_panel);
+        lv_obj_remove_style_all(_scroll);
+        lv_obj_set_pos(_scroll, 11, 31);
+        lv_obj_set_size(_scroll, 283, 98);
+        lv_obj_set_scroll_dir(_scroll, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(_scroll, LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_style_width(_scroll, 3, LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_color(_scroll, lv_color_hex(0x88ABC2), LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_opa(_scroll, LV_OPA_COVER, LV_PART_SCROLLBAR);
+        _text = makeLabel(_scroll, 0, 0, 272, lv_color_hex(0xE3ECF3));
+        _hint = makeLabel(_panel, 11, 134, 282, lv_color_hex(0xF2F2F2));
+        lv_obj_set_style_text_align(_hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_add_flag(_panel, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    ~PackagePanel()
+    {
+        lv_obj_delete(_panel);
+    }
+
+    void setDialog(const PackageDialog& dialog, bool showUsb)
+    {
+        const bool modeChanged = _mode != dialog.mode;
+        _mode                  = dialog.mode;
+        if (dialog.mode == PackageDialogMode::Closed) {
+            lv_obj_add_flag(_panel, LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+        lv_obj_remove_flag(_panel, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(_panel);
+        lv_label_set_text(_title, dialog.title.c_str());
+        lv_label_set_text(_text, dialog.text.c_str());
+        lv_obj_update_layout(_panel);
+        const int bodyY = std::clamp<int>(11 + lv_obj_get_height(_title), 31, 81);
+        lv_obj_set_y(_scroll, bodyY);
+        lv_obj_set_height(_scroll, 129 - bodyY);
+        lv_obj_update_layout(_panel);
+        const char* hint = "";
+        bool canScroll   = false;
+        switch (dialog.mode) {
+            case PackageDialogMode::Transferring:
+                hint = "Esc Cancel";
+                break;
+            case PackageDialogMode::ConfirmEject:
+                hint = "Enter Eject · Esc Cancel";
+                break;
+            case PackageDialogMode::Result:
+                hint      = "Esc Back";
+                canScroll = true;
+                break;
+            default:
+                break;
+        }
+        _base_hint  = hint;
+        _can_scroll = canScroll && lv_obj_get_scroll_top(_scroll) + lv_obj_get_scroll_bottom(_scroll) > 0;
+        setUsbHint(showUsb);
+        lv_obj_update_layout(_panel);
+        lv_obj_scroll_to_y(_scroll, 0, LV_ANIM_OFF);
+        if (modeChanged) {
+            lv_obj_invalidate(_panel);
+        }
+    }
+
+    void scroll(int offset)
+    {
+        lv_obj_scroll_by_bounded(_scroll, 0, -offset, LV_ANIM_OFF);
+    }
+
+    void setUsbHint(bool visible)
+    {
+        if (_mode == PackageDialogMode::Closed) {
+            return;
+        }
+        const auto commands = _base_hint + (visible ? " · U USB" : "");
+        std::string hint    = _can_scroll ? "F↑ X↓ Scroll · " + commands : commands;
+        if (_can_scroll && statusTextWidth(hint) > 282) {
+            hint = "F↑ X↓ · " + commands;
+        }
+        lv_label_set_text(_hint, hint.c_str());
+    }
+
+private:
+    lv_obj_t* _panel        = nullptr;
+    lv_obj_t* _title        = nullptr;
+    lv_obj_t* _scroll       = nullptr;
+    lv_obj_t* _text         = nullptr;
+    lv_obj_t* _hint         = nullptr;
+    PackageDialogMode _mode = PackageDialogMode::Closed;
+    std::string _base_hint;
+    bool _can_scroll = false;
+
+    static lv_obj_t* makeLabel(lv_obj_t* parent, int x, int y, int width, lv_color_t color)
+    {
+        auto* label = lv_label_create(parent);
+        lv_obj_set_pos(label, x, y);
+        lv_obj_set_width(label, width);
+        lv_obj_set_style_text_color(label, color, 0);
+        lv_obj_set_style_text_font(label, uiFont12(), 0);
+        return label;
+    }
+};
+
 class BrowserView::StatusHud {
 public:
     explicit StatusHud(lv_obj_t* parent)
@@ -1594,6 +1737,7 @@ void BrowserView::onEnter(lv_obj_t* parent)
     _rename_confirm_dialog = std::make_unique<RenameConfirmDialog>(_root->raw_ptr(), _vm);
     _open_with_dialog      = std::make_unique<OpenWithDialog>(_root->raw_ptr());
     _status_hud            = std::make_unique<StatusHud>(_root->raw_ptr());
+    _package_panel         = std::make_unique<PackagePanel>(_root->raw_ptr());
     _magic_view            = std::make_unique<MagicView>(_root->raw_ptr());
     if (!_tips_hud_shown) {
         _tips_hud       = std::make_unique<TipsHud>(_root->raw_ptr());
@@ -1611,6 +1755,8 @@ void BrowserView::onEnter(lv_obj_t* parent)
     _vm.pendingRename().observe(this, onPendingRenameChanged);
     _vm.pendingRenameName().observe(this, onPendingRenameNameChanged);
     _vm.pendingOpenWith().observe(this, onPendingOpenWithChanged);
+    _vm.packageDialog().observe(this, onPackageDialogChanged);
+    _vm.packageScroll().observe(this, onPackageScroll);
     _magic_serial_seen = _vm.magic().get();
     _vm.magic().observe(this, onMagicChanged);
 
@@ -1624,6 +1770,13 @@ void BrowserView::onExit()
 
 void BrowserView::tick(uint32_t nowMs)
 {
+    const bool canOpenUsb = _vm.canOpenUsb();
+    if (canOpenUsb != _usb_hint_visible) {
+        _usb_hint_visible = canOpenUsb;
+        if (_package_panel) {
+            _package_panel->setUsbHint(canOpenUsb);
+        }
+    }
     if (_file_list) {
         _file_list->update(nowMs);
     }
@@ -1653,6 +1806,8 @@ void BrowserView::destroy()
     _render_ready = false;
     _vm.magic().removeObserver();
     _vm.pendingOpenWith().removeObserver();
+    _vm.packageScroll().removeObserver();
+    _vm.packageDialog().removeObserver();
     _vm.pendingRenameName().removeObserver();
     _vm.pendingRename().removeObserver();
     _vm.pendingDelete().removeObserver();
@@ -1667,6 +1822,7 @@ void BrowserView::destroy()
     _tips_hud.reset();
     _status_hud.reset();
     _open_with_dialog.reset();
+    _package_panel.reset();
     _rename_confirm_dialog.reset();
     _delete_confirm_dialog.reset();
     _cursor.reset();
@@ -1688,7 +1844,7 @@ void BrowserView::renderDirectory(const std::string& directory)
 {
     dismissTipsHud();
     if (_path_label) {
-        _path_label->setText(compactPath(directory).c_str());
+        _path_label->setText(directory.empty() ? "Places" : compactPath(directory).c_str());
     }
 }
 
@@ -1823,7 +1979,7 @@ void BrowserView::updateCursorTarget()
     }
 
     if (_vm.pendingDelete().get().active || _vm.pendingRename().get().active ||
-        _vm.pendingOpenWith().get().active) {
+        _vm.pendingOpenWith().get().active || _vm.packageDialogOpen()) {
         _cursor->setTarget(false, {0, 0});
         return;
     }
@@ -1894,6 +2050,28 @@ void BrowserView::onPendingRenameNameChanged(void* context, const std::string& n
 void BrowserView::onPendingOpenWithChanged(void* context, const PendingOpenWith& pending)
 {
     static_cast<BrowserView*>(context)->renderPendingOpenWith(pending);
+}
+
+void BrowserView::onPackageDialogChanged(void* context, const PackageDialog& dialog)
+{
+    auto* self              = static_cast<BrowserView*>(context);
+    const bool canOpenUsb   = self->_vm.canOpenUsb();
+    self->_usb_hint_visible = canOpenUsb;
+    if (dialog.mode != PackageDialogMode::Closed) {
+        self->dismissTipsHud();
+    }
+    if (self->_package_panel) {
+        self->_package_panel->setDialog(dialog, canOpenUsb);
+        self->updateCursorTarget();
+    }
+}
+
+void BrowserView::onPackageScroll(void* context, const int& offset)
+{
+    auto* self = static_cast<BrowserView*>(context);
+    if (self->_package_panel) {
+        self->_package_panel->scroll(offset);
+    }
 }
 
 void BrowserView::onMagicChanged(void* context, const uint32_t& magicSerial)

@@ -28,6 +28,7 @@ private:
     class DeleteConfirmDialog;
     class RenameConfirmDialog;
     class OpenWithDialog;
+    class PackagePanel;
     class StatusHud;
     class TipsHud;
 
@@ -41,8 +42,10 @@ private:
     std::unique_ptr<DeleteConfirmDialog> _delete_confirm_dialog;
     std::unique_ptr<RenameConfirmDialog> _rename_confirm_dialog;
     std::unique_ptr<OpenWithDialog> _open_with_dialog;
+    std::unique_ptr<PackagePanel> _package_panel;
     std::unique_ptr<StatusHud> _status_hud;
     std::unique_ptr<TipsHud> _tips_hud;
+    bool _usb_hint_visible = false;
     std::unique_ptr<MagicView> _magic_view;
     uint32_t _magic_serial_seen = 0;
     bool _tips_hud_shown        = false;
@@ -74,6 +77,8 @@ private:
     static void onPendingRenameChanged(void* context, const PendingRenameFile& pending);
     static void onPendingRenameNameChanged(void* context, const std::string& name);
     static void onPendingOpenWithChanged(void* context, const PendingOpenWith& pending);
+    static void onPackageDialogChanged(void* context, const PackageDialog& dialog);
+    static void onPackageScroll(void* context, const int& offset);
     static void onMagicChanged(void* context, const uint32_t& magicSerial);
 };
 
