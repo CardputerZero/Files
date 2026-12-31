@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include "core/files_app.hpp"
 #undef private
 
+#include "assets/assets.h"
 #include "assets/font_assets.hpp"
 #include <core/hal/hal.hpp>
 
@@ -217,7 +219,7 @@ void runCapture(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.35", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     require(app._router.page() == PageId::Browser, "starts on browser");
@@ -270,7 +272,7 @@ void runXFiles(Fixture& fixture)
     fixture.writeTestFile("note.txt", "hello");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -288,7 +290,7 @@ void runEscCross(Fixture& fixture)
     fixture.writeTestFile("sub/doc.pr6test");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     require(app._browser_vm.entries().get().size() == 1, "sub directory listed");
@@ -321,7 +323,7 @@ void runSdlQueue(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.3", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     const int index = app._browser_vm.selectedIndex().get();
@@ -441,10 +443,52 @@ bool labelVisibleInsideScreen(const std::string& needle)
     return area.x1 >= 0 && area.x2 < 320 && area.y1 >= 0 && area.y2 < 170;
 }
 
+lv_obj_t* findImageSource(lv_obj_t* root, const void* src)
+{
+    if (!root) {
+        return nullptr;
+    }
+    if (lv_obj_check_type(root, &lv_image_class) && lv_image_get_src(root) == src) {
+        return root;
+    }
+    const uint32_t count = lv_obj_get_child_count(root);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (lv_obj_t* found = findImageSource(lv_obj_get_child(root, static_cast<int32_t>(i)), src)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+internal::RemovableVolume fakeVolume(const fs::path& target, uint64_t id = 424242)
+{
+    internal::RemovableVolume volume;
+    volume.mount.id           = id;
+    volume.mount.deviceNumber = "8:1";
+    volume.mount.root         = "/";
+    volume.mount.target       = target.string();
+    volume.mount.source       = "/dev/sda1";
+    volume.disk               = "/dev/sda";
+    volume.name               = "USB";
+    return volume;
+}
+
+void selectEntryByName(FileBrowserModel& browser, const std::string& name)
+{
+    for (size_t i = 0; i < browser.entries().get().size(); ++i) {
+        const FileEntry* entry = browser.selectedEntry();
+        if (entry && entry->name == name) {
+            return;
+        }
+        browser.selectNext();
+    }
+    require(false, "missing entry " + name);
+}
+
 void runInfo(Fixture& fixture)
 {
     fixture.writeTestFile("doc.pdf", std::string("%PDF-1.4\n\0\1\2", 13));
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     const int index = app._browser_vm.selectedIndex().get();
@@ -480,7 +524,7 @@ void runChooserSingle(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.15", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     require(app._router.page() == PageId::Browser, "starts on browser");
@@ -545,7 +589,7 @@ void runChooserAlways(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -584,7 +628,7 @@ void runDefaultBuiltin(Fixture& fixture)
     fixture.writeDefault(".pr6test", "builtin");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -608,7 +652,7 @@ void runTabMenu(Fixture& fixture)
     fixture.writeDefault(".pr6test", "b.desktop");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_NEXT);
@@ -670,7 +714,7 @@ void runStaleDefault(Fixture& fixture)
     fixture.writeDefault(".pr6test", "gone.desktop");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -690,7 +734,7 @@ void runSaveFail(Fixture& fixture)
     setenv("FILES_OPEN_WITH_CONFIG", fixture.root.c_str(), 1);
     setenv("TEST_SLEEP", "0.3", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -733,7 +777,7 @@ void runChooserBuiltin(Fixture& fixture)
     fixture.writeTestFile("note.pr6test", "plain text");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -801,7 +845,7 @@ void runClearFail(Fixture& fixture)
     fs::create_directories(fixture.config.string() + ".tmp");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_NEXT);
@@ -837,7 +881,7 @@ void runChooserScroll(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -881,7 +925,7 @@ void runStaleNoHandlers(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test", "plain text");
     fixture.writeDefault(".pr6test", "gone.desktop");
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
 
@@ -918,7 +962,7 @@ void runChooserRootEsc(Fixture& fixture)
     fixture.writeDesktop("only.desktop", taggedDesktop("Only App", "alpha", ".pr6test"));
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{"/"});
+    FilesApp app(FilesConfig{"/", true});
     app.start();
     pump(app, 80);
     app._model.browser().showPlaces();
@@ -963,7 +1007,7 @@ void runOpenWithGone(Fixture& fixture)
     fixture.writeTestFile("doc.pr6test");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_NEXT);
@@ -997,7 +1041,7 @@ void runChooserLong(Fixture& fixture)
     fixture.writeTestFile("doc" + long_ext, "content");
     setenv("TEST_SLEEP", "0.1", 1);
 
-    FilesApp app(FilesConfig{fixture.files.string()});
+    FilesApp app(FilesConfig{fixture.files.string(), true});
     app.start();
     pump(app, 80);
     tap(app, LV_KEY_ENTER);
@@ -1056,7 +1100,7 @@ void runChooserLong(Fixture& fixture)
 void runLongEsc(Fixture& fixture)
 {
     (void)fixture;
-    FilesApp app(FilesConfig{"/"});
+    FilesApp app(FilesConfig{"/", true});
     app.start();
     pump(app, 80);
     app._model.browser().showPlaces();
@@ -1072,6 +1116,178 @@ void runLongEsc(Fixture& fixture)
     require(app.quitRequested(), "Esc held 700ms quits Files");
     g_esc_down = false;
     key(app, LV_KEY_ESC, "", false);
+}
+
+void runChooserVolume(Fixture& fixture)
+{
+    fixture.writeDesktop("viewer.desktop", taggedDesktop("Viewer", "v", ".pr6test"));
+    fixture.writeTestFile("doc.pr6test");
+    setenv("TEST_SLEEP", "0.1", 1);
+
+    const auto fake = fakeVolume(fixture.files);
+    FilesApp app(FilesConfig{fixture.files.string(), true});
+    app.start();
+    pump(app, 80);
+    auto& browser = app._model.browser();
+    browser.updateVolumes({fake});
+    browser._current_mount_id = fake.mount.id;
+    pump(app, 20);
+
+    auto* cursor = findImageSource(lv_screen_active(), &image_cursor_hover);
+    require(cursor != nullptr, "menu cursor image exists");
+    require(!lv_obj_has_flag(cursor, LV_OBJ_FLAG_HIDDEN), "menu cursor visible on browser");
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 20);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser opens with removable volume present");
+    require(lv_obj_has_flag(cursor, LV_OBJ_FLAG_HIDDEN), "menu cursor hidden while chooser open");
+    require(!app._browser_vm.canOpenUsb(), "U disabled while chooser open");
+
+    const std::string directory = app._browser_vm.currentDirectory().get();
+    key(app, 'u', "u", true);
+    key(app, 'u', "u", false);
+    pump(app, 20);
+    require(app._browser_vm.pendingOpenWith().get().active, "U ignored while chooser open");
+    require(!app._model.browser().inPlaces(), "U does not leave the directory while chooser open");
+    require(app._browser_vm.currentDirectory().get() == directory, "directory unchanged after U in chooser");
+    require(app._browser_vm.volumeNotice().get().text.empty(), "U does not raise a volume notice in chooser");
+
+    require(!app._browser_vm.ejectUsb(), "eject rejected while chooser open");
+    require(!app._browser_vm.packageDialogOpen(), "rejected eject does not open package dialog");
+    key(app, 'e', "e", true);
+    key(app, 'e', "e", false);
+    pump(app, 20);
+    require(app._browser_vm.pendingOpenWith().get().active, "E ignored while chooser open");
+    require(!app._browser_vm.packageDialogOpen(), "E does not open eject dialog in chooser");
+    require(app._browser_vm.currentDirectory().get() == directory, "directory unchanged after E in chooser");
+
+    tap(app, LV_KEY_ESC);
+    pump(app, 20);
+    require(!app._browser_vm.pendingOpenWith().get().active, "Esc closes chooser");
+    require(app._browser_vm.canOpenUsb(), "U re-enabled after chooser closes");
+    require(!lv_obj_has_flag(cursor, LV_OBJ_FLAG_HIDDEN), "menu cursor visible after chooser closes");
+
+    FileEntry ghost;
+    ghost.path      = (fixture.files / "ghost.pr6test").string();
+    ghost.name      = "ghost.pr6test";
+    ghost.extension = ".pr6test";
+    std::vector<ExternalHandler> handlers = findExternalHandlers(".pr6test");
+    require(!handlers.empty(), "chooser volume test has a handler");
+
+    browser.showPlaces();
+    pump(app, 20);
+    require(browser.inPlaces(), "Places shown for volume change");
+    app._browser_vm.showOpenWith(ghost, handlers);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser opened in Places");
+    app.tick(realMs() + 2000);
+    pump(app, 10);
+    require(!app._browser_vm.pendingOpenWith().get().active, "volume change cancels chooser");
+    require(app._router.page() == PageId::Browser, "volume change keeps browser page");
+    require(browser.inPlaces(), "volume change stays in Places");
+
+    browser.updateVolumes({fakeVolume(fixture.files, 424243)});
+    pump(app, 10);
+    selectEntryByName(browser, "Home");
+    app._browser_vm.showOpenWith(ghost, handlers);
+    pump(app, 10);
+    require(app._browser_vm.pendingOpenWith().get().active, "chooser reopened before Enter hold");
+    key(app, LV_KEY_ENTER, "", true);
+    pump(app, 10);
+    require(app._enter_pressed, "Enter press recorded while chooser open");
+    require(app._browser_vm.pendingOpenWith().get().active, "holding Enter keeps chooser open");
+    app.tick(realMs() + 4000);
+    pump(app, 10);
+    require(!app._browser_vm.pendingOpenWith().get().active, "volume change cancels chooser while Enter held");
+    key(app, LV_KEY_ENTER, "", false);
+    pump(app, 20);
+    require(app._router.page() == PageId::Browser, "releasing Enter after cancel stays on browser");
+    require(browser.inPlaces(), "releasing Enter after chooser cancel stays in Places");
+    require(app._browser_vm.currentDirectory().get().empty(), "stale Enter release does not open selected location");
+}
+
+void runPlacesActions(Fixture& fixture)
+{
+    fixture.writeTestFile("doc.pr6test");
+    const auto fake = fakeVolume(fixture.files);
+
+    FilesApp app(FilesConfig{fixture.files.string(), true});
+    app.start();
+    pump(app, 80);
+    auto& browser = app._model.browser();
+    browser.updateVolumes({fake});
+    browser.showPlaces();
+    pump(app, 20);
+    require(browser.inPlaces(), "Places shown");
+
+    selectEntryByName(browser, "USB");
+    require(browser.selectedEntry() != nullptr && browser.selectedEntry()->mountRoot, "USB is a mount root");
+    app._browser_vm.openActionMenu();
+    require(app._browser_vm.actionCount() == 2, "drive in Places has two actions");
+    require(app._browser_vm.actionAt(0) == BrowserAction::Eject, "drive in Places offers Eject first");
+    require(app._browser_vm.actionAt(1) == BrowserAction::Open, "drive in Places offers Open second");
+    app._browser_vm.closeActionMenu();
+
+    selectEntryByName(browser, "Home");
+    app._browser_vm.openActionMenu();
+    require(app._browser_vm.actionCount() == 1, "Home in Places has one action");
+    require(app._browser_vm.actionAt(0) == BrowserAction::Open, "Home in Places offers only Open");
+    app._browser_vm.closeActionMenu();
+
+    FilesApp app2(FilesConfig{fixture.files.string(), true});
+    app2.start();
+    pump(app2, 80);
+    app2._model.browser().updateVolumes({fake});
+    app2._model.browser()._current_mount_id = fake.mount.id;
+    app2._browser_vm.openActionMenu();
+    const std::vector<BrowserAction> expected = {BrowserAction::Eject, BrowserAction::Open, BrowserAction::Info,
+                                                 BrowserAction::Copy,  BrowserAction::Cut,  BrowserAction::Rename,
+                                                 BrowserAction::Delete, BrowserAction::Places};
+    require(app2._browser_vm.actionCount() == static_cast<int>(expected.size()),
+            "drive directory has expected action count");
+    for (size_t i = 0; i < expected.size(); ++i) {
+        require(app2._browser_vm.actionAt(static_cast<int>(i)) == expected[i],
+                "drive directory action order matches expected");
+    }
+    app2._browser_vm.closeActionMenu();
+}
+
+void runOpenWithVolumeRemove(Fixture& fixture)
+{
+    fixture.writeDesktop("viewer.desktop", taggedDesktop("Viewer", "v", ".pr6test"));
+    fixture.writeDefault(".pr6test", "viewer.desktop");
+    fixture.writeTestFile("doc.pr6test");
+    setenv("TEST_SLEEP", "2.0", 1);
+
+    const auto fake = fakeVolume(fixture.files);
+    FilesApp app(FilesConfig{fixture.files.string(), true});
+    app.start();
+    pump(app, 80);
+    auto& browser = app._model.browser();
+    browser.updateVolumes({fake});
+    browser._current_mount_id = fake.mount.id;
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview && app._current_vm && app._current_vm->capturesInput(),
+            "external app running before volume removal");
+    require(waitUntil(app, [&]() { return fs::exists(fixture.log); }), "handler started");
+    const std::string log = readFile(fixture.log);
+    const size_t pid_pos  = log.find("pid=");
+    require(pid_pos != std::string::npos, "handler pid logged");
+    const pid_t pid = static_cast<pid_t>(std::atoi(log.c_str() + pid_pos + 4));
+    require(pid > 0, "valid handler pid");
+
+    pump(app, 1000);
+    require(app._router.page() == PageId::Preview, "stays on Preview after current volume removal");
+    require(app._current_vm && app._current_vm->capturesInput(), "external app still captures input after removal");
+    require(::kill(pid, 0) == 0, "external app child still alive after current volume removal");
+    require(browser.inPlaces(), "browser model moved to Places after volume removal");
+
+    require(waitUntil(app, [&]() { return app._router.page() == PageId::Browser; }, 4000),
+            "returns to browser after external app exits");
+    require(browser.inPlaces(), "returns to Places after external app exits");
+    require(app._browser_vm.currentDirectory().get().empty(), "Places root shown after return");
 }
 
 }  // namespace
@@ -1093,7 +1309,8 @@ int main(int argc, char** argv)
     require(argc >= 2,
             "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue|info|longesc|chooser_single|"
             "chooser_always|default_builtin|tabmenu|stale_default|save_fail|chooser_builtin|clear_fail|"
-            "chooser_scroll|stale_no_handlers|chooser_root_esc|openwith_gone|chooser_long>");
+            "chooser_scroll|stale_no_handlers|chooser_root_esc|openwith_gone|chooser_long|chooser_volume|"
+            "places_actions|openwith_volume_remove>");
     const std::string mode = argv[1];
     initLvgl();
 #if LV_USE_SDL
@@ -1139,6 +1356,12 @@ int main(int argc, char** argv)
         runOpenWithGone(fixture);
     } else if (mode == "chooser_long") {
         runChooserLong(fixture);
+    } else if (mode == "chooser_volume") {
+        runChooserVolume(fixture);
+    } else if (mode == "places_actions") {
+        runPlacesActions(fixture);
+    } else if (mode == "openwith_volume_remove") {
+        runOpenWithVolumeRemove(fixture);
     } else {
         require(false, "unknown mode " + mode);
     }

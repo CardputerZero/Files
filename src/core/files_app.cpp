@@ -216,6 +216,7 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
         _esc_pressed    = false;
         _esc_exit_armed = false;
         _enter_pressed  = false;
+        _enter_modal    = false;
         return true;
     }
 
@@ -317,8 +318,14 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
         if (_current_vm) {
             _current_vm->onKeyState('\r', pressed);
         }
-        if (!pressed && _enter_pressed) {
-            onKey('\r');
+        if (pressed && !_enter_pressed) {
+            _enter_modal = browserEscapeHandledByView();
+        }
+        if (!pressed) {
+            if (_enter_pressed && (!_enter_modal || browserEscapeHandledByView())) {
+                onKey('\r');
+            }
+            _enter_modal = false;
         }
         _enter_pressed = pressed;
         return true;
@@ -705,6 +712,7 @@ void FilesApp::setCurrentPage(PageId page)
     }
 
     _enter_pressed     = false;
+    _enter_modal       = false;
     _esc_pressed       = false;
     _esc_long_consumed = false;
     _esc_exit_armed    = false;

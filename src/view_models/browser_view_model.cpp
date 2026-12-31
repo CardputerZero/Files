@@ -1,6 +1,7 @@
 #include "view_models/browser_view_model.hpp"
 
 #include "models/file_type_registry.hpp"
+#include "preview/preview_support.hpp"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <chrono>
@@ -350,7 +351,10 @@ void BrowserViewModel::pollVolumes(uint32_t nowMs)
                 _package_dialog.set({PackageDialogMode::Result, "File operation cancelled", "Drive disconnected"});
             }
             if (_router.page() == PageId::Preview) {
-                _router.back();
+                const PreviewPage* page = _model.preview().page().get();
+                if (!page || !page->capturesInput()) {
+                    _router.back();
+                }
             }
         }
 

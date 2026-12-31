@@ -61,6 +61,7 @@ private:
     size_t _route_observer_id = 0;
     bool _quit_requested      = false;
     bool _enter_pressed       = false;
+    bool _enter_modal         = false;
     bool _esc_pressed         = false;
     bool _esc_long_consumed   = false;
     bool _esc_exit_armed      = false;
