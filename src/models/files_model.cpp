@@ -1,10 +1,10 @@
 #include "models/files_model.hpp"
 
-#include <utility>
+#include "models/removable_volumes.hpp"
 
 namespace files {
 
-FilesModel::FilesModel(std::string start_directory) : _browser(std::move(start_directory))
+FilesModel::FilesModel(const FilesConfig& config) : _browser(config, internal::removableVolumes())
 {
 }
 

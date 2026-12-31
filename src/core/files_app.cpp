@@ -91,7 +91,7 @@ bool handleFocusedTextInput(uint32_t lv_key, const char* utf8, bool pressed)
 
 FilesApp::FilesApp(FilesConfig config)
     : _config(std::move(config)),
-      _model(_config.start_directory),
+      _model(_config),
       _browser_vm(_router, _model),
       _preview_vm(_router, _model),
       _browser_view(_browser_vm),
@@ -116,6 +116,10 @@ FilesApp::~FilesApp()
         lv_obj_delete(_exit_hint);
     }
     _exit_hint = nullptr;
+    _browser_vm.volumeNotice().removeObserver();
+    if (_volume_notice) {
+        lv_obj_delete(_volume_notice);
+    }
     if (_help_page) {
         _help_page->detach();
         _help_page.reset();
@@ -136,6 +140,7 @@ void FilesApp::start()
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x000000), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lv_screen_active(), LV_OPA_COVER, LV_PART_MAIN);
     createExitHint();
+    createVolumeNotice();
     setupInputGroup();
 #if LV_USE_SDL
     if (!_sdl_event_watch_installed) {
@@ -157,9 +162,19 @@ void FilesApp::onKey(uint32_t key)
     if (key == files_key::Help) {
         if (_help_active) {
             closeHelpPage();
-        } else if (!textInputFocused()) {
+        } else if (!textInputFocused() && !_browser_vm.packageDialogOpen()) {
             showHelpPage();
         }
+        return;
+    }
+
+    if ((key == 'u' || key == 'U') && _browser_vm.openUsb()) {
+        closeHelpPage();
+        return;
+    }
+
+    if ((key == 'e' || key == 'E') && _browser_vm.ejectUsb()) {
+        closeHelpPage();
         return;
     }
 
@@ -196,6 +211,7 @@ void FilesApp::onLvglKey(uint32_t lv_key, const char* utf8)
 
 bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
 {
+    const bool storage_key = utf8 && (utf8[0] == 'u' || utf8[0] == 'U' || utf8[0] == 'e' || utf8[0] == 'E');
     bool desktop_help = false;
 #if LV_USE_SDL
     desktop_help = (lv_key == 'h' || lv_key == 'H') && !textInputFocused();
@@ -224,6 +240,13 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
             sdl_page_key = takeSdlPageKey(lv_key);
         }
 #endif
+
+        if (storage_key) {
+            if (pressed) {
+                onKey(static_cast<uint32_t>(utf8[0]));
+            }
+            return true;
+        }
 
         uint32_t help_key = 0;
         if (lv_key == files_key::PageUp) {
@@ -413,6 +436,11 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
         return true;
     }
 
+    if (storage_key) {
+        onKey(static_cast<uint32_t>(utf8[0]));
+        return true;
+    }
+
     if (utf8 && (utf8[0] == ' ' || (utf8[0] >= '0' && utf8[0] <= '9'))) {
         onKey(static_cast<uint32_t>(utf8[0]));
         return true;
@@ -428,6 +456,8 @@ bool FilesApp::onLvglKeyState(uint32_t lv_key, const char* utf8, bool pressed)
 
 void FilesApp::tick(uint32_t nowMs)
 {
+    updateVolumeNoticeVisibility(nowMs);
+    _browser_vm.pollVolumes(nowMs);
     if (_esc_exit_armed && (_router.page() != PageId::Browser || _help_active || _browser_vm.canGoBack() ||
                             browserEscapeHandledByView())) {
         _esc_exit_armed = false;
@@ -453,6 +483,7 @@ void FilesApp::tick(uint32_t nowMs)
     if (_current_view) {
         _current_view->tick(nowMs);
     }
+    updateVolumeNoticeVisibility(nowMs);
 }
 
 bool FilesApp::hostRenderingSuspended() const
@@ -471,8 +502,9 @@ void FilesApp::showHelpPage()
 
     _help_page = createTextPreviewPage("Help",
                                        "Browse and edit file directories, and preview supported file formats.\n\n"
-                                       "F / X / OK / ESC: navigation\n"
-                                       "TAB: menu\n"
+                                       "F↑ X↓: move. Enter: open. Esc: back.\n"
+                                       "Tab: menu. U: open USB or choose a drive in Places.\n"
+                                       "E: eject the selected drive in Places or the current drive.\n"
                                        "PgUp / PgDn: page");
     if (!_help_page) {
         spdlog::error("FilesApp: failed to create help page");
@@ -495,6 +527,48 @@ void FilesApp::closeHelpPage()
         _help_page.reset();
     }
     _help_active = false;
+}
+
+void FilesApp::createVolumeNotice()
+{
+    _volume_notice = lv_label_create(lv_layer_top());
+    lv_obj_set_width(_volume_notice, 304);
+    lv_obj_set_style_pad_hor(_volume_notice, 8, 0);
+    lv_obj_set_style_pad_ver(_volume_notice, 4, 0);
+    lv_obj_set_style_text_font(_volume_notice, uiFont12(), 0);
+    lv_obj_set_style_text_color(_volume_notice, lv_color_hex(0xF9EAAF), 0);
+    lv_obj_set_style_text_align(_volume_notice, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(_volume_notice, lv_color_hex(0x30302B), 0);
+    lv_obj_set_style_bg_opa(_volume_notice, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(_volume_notice, 5, 0);
+    lv_obj_align(_volume_notice, LV_ALIGN_BOTTOM_MID, 0, -38);
+    lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_SCROLLABLE);
+    _browser_vm.volumeNotice().observe(this, onVolumeNoticeChanged);
+}
+
+void FilesApp::onVolumeNoticeChanged(void* context, const VolumeNotice& notice)
+{
+    auto* self = static_cast<FilesApp*>(context);
+    lv_label_set_text(self->_volume_notice, notice.text.c_str());
+    self->updateVolumeNoticeVisibility();
+}
+
+void FilesApp::updateVolumeNoticeVisibility(uint32_t nowMs)
+{
+    const auto& notice = _browser_vm.volumeNotice().get();
+    const bool visible = !notice.text.empty() && _router.page() != PageId::Preview && !_help_active &&
+                         !_browser_vm.modalInputActive() && !_esc_exit_armed;
+    _browser_vm.setVolumeNoticeVisible(visible, nowMs);
+    if (visible == !lv_obj_has_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN)) {
+        return;
+    }
+    if (visible) {
+        lv_obj_remove_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(_volume_notice);
+    } else {
+        lv_obj_add_flag(_volume_notice, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void FilesApp::createExitHint()
@@ -561,8 +635,7 @@ void FilesApp::releaseEscPress()
 
 bool FilesApp::browserEscapeHandledByView()
 {
-    return _browser_vm.actionMenuOpen().get() || _browser_vm.pendingDelete().get().active ||
-           _browser_vm.pendingRename().get().active;
+    return _browser_vm.modalInputActive();
 }
 
 ViewModel* FilesApp::viewModelFor(PageId page)
@@ -611,6 +684,9 @@ void FilesApp::setCurrentPage(PageId page)
     View* next_view = viewFor(page);
     if (!next || (next == _current_vm && next_view == _current_view)) {
         return;
+    }
+    if (_help_active) {
+        closeHelpPage();
     }
 
     if (page != PageId::Browser && _esc_exit_armed) {
