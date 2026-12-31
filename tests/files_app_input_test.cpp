@@ -1131,6 +1131,7 @@ void runChooserVolume(Fixture& fixture)
     auto& browser = app._model.browser();
     browser.updateVolumes({fake});
     browser._current_mount_id = fake.mount.id;
+    app._browser_vm._last_volume_check = realMs();
     pump(app, 20);
 
     auto* cursor = findImageSource(lv_screen_active(), &image_cursor_hover);
@@ -1187,6 +1188,7 @@ void runChooserVolume(Fixture& fixture)
     require(browser.inPlaces(), "volume change stays in Places");
 
     browser.updateVolumes({fakeVolume(fixture.files, 424243)});
+    app._browser_vm._last_volume_check = realMs();
     pump(app, 10);
     selectEntryByName(browser, "Home");
     app._browser_vm.showOpenWith(ghost, handlers);
@@ -1266,6 +1268,7 @@ void runOpenWithVolumeRemove(Fixture& fixture)
     auto& browser = app._model.browser();
     browser.updateVolumes({fake});
     browser._current_mount_id = fake.mount.id;
+    app._browser_vm._last_volume_check = realMs();
 
     tap(app, LV_KEY_ENTER);
     pump(app, 20);
@@ -1290,6 +1293,32 @@ void runOpenWithVolumeRemove(Fixture& fixture)
     require(app._browser_vm.currentDirectory().get().empty(), "Places root shown after return");
 }
 
+void runBuiltinVolumeRemove(Fixture& fixture)
+{
+    fixture.writeDefault(".txt", "builtin");
+    fixture.writeTestFile("doc.txt", "plain text content");
+
+    const auto fake = fakeVolume(fixture.files);
+    FilesApp app(FilesConfig{fixture.files.string(), true});
+    app.start();
+    pump(app, 80);
+    auto& browser = app._model.browser();
+    browser.updateVolumes({fake});
+    browser._current_mount_id = fake.mount.id;
+    app._browser_vm._last_volume_check = realMs();
+
+    tap(app, LV_KEY_ENTER);
+    pump(app, 20);
+    require(app._router.page() == PageId::Preview, "built-in preview opened");
+    require(app._current_vm && !app._current_vm->capturesInput(), "built-in preview does not capture input");
+
+    app.tick(realMs() + 2000);
+    pump(app, 10);
+    require(app._router.page() == PageId::Browser, "built-in preview returns on current volume removal");
+    require(browser.inPlaces(), "built-in preview return lands in Places");
+    require(app._browser_vm.currentDirectory().get().empty(), "Places root shown after built-in preview return");
+}
+
 }  // namespace
 
 #if LV_USE_SDL
@@ -1310,7 +1339,7 @@ int main(int argc, char** argv)
             "usage: files_app_input_tests <capture|xfiles|esccross|sdlqueue|info|longesc|chooser_single|"
             "chooser_always|default_builtin|tabmenu|stale_default|save_fail|chooser_builtin|clear_fail|"
             "chooser_scroll|stale_no_handlers|chooser_root_esc|openwith_gone|chooser_long|chooser_volume|"
-            "places_actions|openwith_volume_remove>");
+            "places_actions|openwith_volume_remove|builtin_volume_remove>");
     const std::string mode = argv[1];
     initLvgl();
 #if LV_USE_SDL
@@ -1362,6 +1391,8 @@ int main(int argc, char** argv)
         runPlacesActions(fixture);
     } else if (mode == "openwith_volume_remove") {
         runOpenWithVolumeRemove(fixture);
+    } else if (mode == "builtin_volume_remove") {
+        runBuiltinVolumeRemove(fixture);
     } else {
         require(false, "unknown mode " + mode);
     }
